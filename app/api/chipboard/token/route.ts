@@ -14,8 +14,8 @@ import { wsUrl } from "@/lib/chipboard/endpoints";
 // (503) rather than handing out something the server will refuse.
 //
 // POST, not GET: the response is a credential and must never be cached or
-// prefetched. It shares the "mercado" limit with Cota Práctica (same game
-// surface, fails open; a token is useless without a valid session anyway).
+// prefetched. It has its own "chipboard" limit, which fails
+// open: a token is useless without a valid session anyway.
 // ---------------------------------------------------------------------------
 
 export const runtime = "nodejs";
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
         { error: "account inactive" },
         { status: 403, headers: noStore },
       );
-    const limit = await checkLimit("mercado", {
+    const limit = await checkLimit("chipboard", {
       playerId: player.id,
       ip: clientIp(req),
     });

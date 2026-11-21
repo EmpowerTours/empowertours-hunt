@@ -55,7 +55,7 @@ export async function GET(req: Request) {
     );
   try {
     const player = await requirePlayer(req);
-    const limit = await checkLimit("mercado", {
+    const limit = await checkLimit("chipboard", {
       playerId: player.id,
       ip: clientIp(req),
     });
