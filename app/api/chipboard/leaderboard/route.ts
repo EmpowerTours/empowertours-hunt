@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { listedAliases } from "@/lib/chipboard/profile";
 import { AuthError, clientIp, requirePlayer } from "@/lib/auth";
 import { checkLimit } from "@/lib/ratelimit";
 import { httpBase } from "@/lib/chipboard/endpoints";
@@ -83,10 +84,8 @@ export async function GET(req: Request) {
     const top = board.standings.slice(0, TOP);
     const mine = board.standings.find((s) => s.player === player.id) ?? null;
     const shown = mine && mine.rank > TOP ? [...top, mine] : top;
-    // No public names yet on this branch: the opt-in alias table (CotasProfile) ships
-    // with Cota Práctica's migration, which is not part of Chip Board. Rows show
-    // "Anonymous N" (and "you" for the player's own row) until names arrive.
-    const alias = new Map<string, string>();
+    // Only names the players chose to show (listed); everyone else is "Anonymous N".
+    const alias = await listedAliases(shown.map((s) => s.player));
 
     return NextResponse.json(
       {
