@@ -34,6 +34,11 @@ const config = [
       "lib/generated/**",
       "prisma/migrations/**",
       "mobile/android/**",
+      // Foundry's downloaded dependencies and build output for the Chip Board contracts
+      // (git-ignored; third-party JS such as OpenZeppelin's scripts lives in lib/).
+      "contracts/lib/**",
+      "contracts/out/**",
+      "contracts/cache/**",
     ],
   },
 

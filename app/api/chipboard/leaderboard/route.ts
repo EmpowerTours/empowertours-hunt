@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { AuthError, clientIp, requirePlayer } from "@/lib/auth";
 import { checkLimit } from "@/lib/ratelimit";
-import { prisma } from "@/lib/db/prisma";
 import { httpBase } from "@/lib/chipboard/endpoints";
 
 // ---------------------------------------------------------------------------
@@ -84,14 +83,10 @@ export async function GET(req: Request) {
     const top = board.standings.slice(0, TOP);
     const mine = board.standings.find((s) => s.player === player.id) ?? null;
     const shown = mine && mine.rank > TOP ? [...top, mine] : top;
-    const profiles = await prisma.cotasProfile.findMany({
-      where: {
-        playerId: { in: shown.map((s) => s.player) },
-        listed: true,
-      },
-      select: { playerId: true, alias: true },
-    });
-    const alias = new Map(profiles.map((p) => [p.playerId, p.alias]));
+    // No public names yet on this branch: the opt-in alias table (CotasProfile) ships
+    // with Cota Práctica's migration, which is not part of Chip Board. Rows show
+    // "Anonymous N" (and "you" for the player's own row) until names arrive.
+    const alias = new Map<string, string>();
 
     return NextResponse.json(
       {

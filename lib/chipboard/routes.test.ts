@@ -29,16 +29,6 @@ vi.mock("@/lib/auth", () => {
 vi.mock("@/lib/ratelimit", () => ({
   checkLimit: async () => ({ ok: true, remaining: 1, resetAt: 0 }),
 }));
-vi.mock("@/lib/db/prisma", () => ({
-  prisma: {
-    cotasProfile: {
-      findMany: async ({ where }: { where: { playerId: { in: string[] } } }) =>
-        where.playerId.in
-          .filter((id) => id === "listed1")
-          .map((id) => ({ playerId: id, alias: "lupita" })),
-    },
-  },
-}));
 
 const SECRET = "route-test-secret-route-test-secret-0123";
 const req = () =>
@@ -104,7 +94,7 @@ describe("POST /api/chipboard/token", () => {
 });
 
 describe("GET /api/chipboard/leaderboard", () => {
-  it("shows aliases only for listed players and no ids at all", async () => {
+  it("shows no names yet and no ids at all", async () => {
     const me = "cmh3k9x2a0000qz8v7y1b2c3d";
     const standings = Array.from({ length: 12 }, (_, i) => ({
       player: i === 0 ? "listed1" : `other${i}`,
@@ -146,8 +136,9 @@ describe("GET /api/chipboard/leaderboard", () => {
       me: { rank: number };
     };
     expect(j.rows).toHaveLength(11); // top 10 + me
-    expect(j.rows[0]).toMatchObject({ rank: 1, alias: "lupita", me: false });
-    expect(j.rows[1].alias).toBeNull();
+    // Public names arrive with the opt-in alias table; until then every row is anonymous.
+    expect(j.rows[0]).toMatchObject({ rank: 1, alias: null, me: false });
+    expect(j.rows.every((r) => r.alias === null)).toBe(true);
     expect(j.rows[10]).toMatchObject({ rank: 13, me: true });
     expect(j.me.rank).toBe(13);
   });
