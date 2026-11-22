@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import "forge-std/Test.sol";
+import "forge-std/StdInvariant.sol";
+import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {ChipBoardPrizeVault} from "../src/ChipBoardPrizeVault.sol";
+
+contract MockWMON is ERC20 {
+    constructor() ERC20("Wrapped MON", "WMON") {}
+
+    function mint(address to, uint256 a) external {
+        _mint(to, a);
+    }
+}
+
+/// Builds a 4-leaf OpenZeppelin-standard Merkle tree (double-hashed leaves, sorted pairs).
+abstract contract Tree {
+    function leaf(uint256 season, address a, uint256 amt) internal pure returns (bytes32) {
+        return keccak256(bytes.concat(keccak256(abi.encode(season, a, amt))));
+    }
+
+    function hp(bytes32 a, bytes32 b) internal pure returns (bytes32) {
+        return a < b ? keccak256(abi.encodePacked(a, b)) : keccak256(abi.encodePacked(b, a));
+    }
+
+    function build(bytes32[4] memory l) internal pure returns (bytes32 root, bytes32[][4] memory proofs) {
+        bytes32 n01 = hp(l[0], l[1]);
+        bytes32 n23 = hp(l[2], l[3]);
+        root = hp(n01, n23);
+        for (uint256 i; i < 4; i++) {
+            proofs[i] = new bytes32[](2);
+            proofs[i][0] = l[i ^ 1];
+            proofs[i][1] = i < 2 ? n23 : n01;
+        }
+    }
+}
+
+contract PrizeVaultTest is Test, Tree {
+    MockWMON wmon;
+    ChipBoardPrizeVault v;
+    address owner = makeAddr("adminSafe");
+    address treasury = makeAddr("platformSafe");
+    address signer = makeAddr("resultsSigner");
+    address attester = makeAddr("didit");
+    address relayer = makeAddr("platformRelayer");
+    address[4] winners;
+    uint256[4] amts = [uint256(250 ether), 150 ether, 100 ether, 75 ether];
+    uint256 constant S = 1;
+    uint256 constant T0 = 1_795_000_000;
+
+    function setUp() public {
+        vm.warp(T0);
+        wmon = new MockWMON();
+        v = new ChipBoardPrizeVault(address(wmon), owner, treasury, signer, attester);
+        for (uint256 i; i < 4; i++) winners[i] = makeAddr(string(abi.encodePacked("winner", vm.toString(i))));
+        vm.prank(owner);
+        v.createSeason(S, uint64(T0 + 21 days), uint64(30 days));
+        wmon.mint(treasury, 1000 ether);
+        vm.startPrank(treasury);
+        wmon.approve(address(v), type(uint256).max);
+        v.fund(S, 1000 ether);
+        vm.stopPrank();
+    }
+
+    function _tree() internal view returns (bytes32 root, bytes32[][4] memory proofs) {
+        bytes32[4] memory l;
+        for (uint256 i; i < 4; i++) l[i] = leaf(S, winners[i], amts[i]);
+        return build(l);
+    }
+
+    function _publish() internal returns (bytes32[][4] memory proofs) {
+        bytes32 root;
+        (root, proofs) = _tree();
+        vm.warp(T0 + 21 days);
+        vm.prank(signer);
+        v.publishResults(S, root, 575 ether);
+    }
+
+    function test_FullSeasonWinnersSignNothing() public {
+        bytes32[][4] memory p = _publish();
+        vm.expectRevert(ChipBoardPrizeVault.ClaimsNotOpen.selector);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+
+        vm.warp(T0 + 21 days + 24 hours);
+        for (uint256 i; i < 4; i++) {
+            vm.prank(relayer); // the platform pays gas; winners sign nothing
+            v.claimFor(S, winners[i], amts[i], p[i]);
+            assertEq(wmon.balanceOf(winners[i]), amts[i], "prize to the winner only");
+        }
+        assertEq(wmon.balanceOf(relayer), 0);
+        vm.expectRevert(ChipBoardPrizeVault.AlreadyClaimed.selector);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+
+        vm.warp(T0 + 21 days + 24 hours + 30 days + 1);
+        v.sweep(S);
+        assertEq(wmon.balanceOf(treasury), 425 ether, "unprized remainder back to the treasury");
+        assertEq(v.totalLocked(), 0);
+    }
+
+    function test_WrongAmountOrAccountRejected() public {
+        bytes32[][4] memory p = _publish();
+        vm.warp(T0 + 22 days);
+        vm.expectRevert(ChipBoardPrizeVault.BadProof.selector);
+        v.claimFor(S, winners[0], 999 ether, p[0]);
+        vm.expectRevert(ChipBoardPrizeVault.BadProof.selector);
+        v.claimFor(S, makeAddr("thief"), amts[0], p[0]);
+    }
+
+    function test_NoOwnerExitForPrizeFunds() public {
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.WouldTakeLockedFunds.selector);
+        v.recoverToken(address(wmon), owner, 1);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.CannotRenounce.selector);
+        v.renounceOwnership();
+    }
+
+    function test_ResultsOnlyAfterEndOnlyBySignerWithinFunding() public {
+        (bytes32 root,) = _tree();
+        vm.prank(signer);
+        vm.expectRevert(ChipBoardPrizeVault.SeasonNotEnded.selector);
+        v.publishResults(S, root, 575 ether);
+        vm.warp(T0 + 21 days);
+        vm.expectRevert(ChipBoardPrizeVault.NotSigner.selector);
+        v.publishResults(S, root, 575 ether);
+        vm.prank(signer);
+        vm.expectRevert(abi.encodeWithSelector(ChipBoardPrizeVault.OverFunded.selector, 1001 ether, 1000 ether));
+        v.publishResults(S, root, 1001 ether);
+    }
+
+    function test_VetoIsCapped() public {
+        (bytes32 root,) = _tree();
+        vm.warp(T0 + 21 days);
+        for (uint256 i; i < 2; i++) {
+            vm.prank(signer);
+            v.publishResults(S, root, 575 ether);
+            vm.prank(owner);
+            v.vetoResults(S);
+        }
+        vm.prank(signer);
+        v.publishResults(S, root, 575 ether);
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.ResultsFinal.selector);
+        v.vetoResults(S);
+    }
+
+    function test_KycSwitch() public {
+        bytes32[][4] memory p = _publish();
+        vm.prank(owner);
+        v.setKycRequired(true);
+        vm.warp(T0 + 22 days);
+        vm.expectRevert(ChipBoardPrizeVault.NotVerified.selector);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+        vm.expectRevert(ChipBoardPrizeVault.NotAttester.selector);
+        v.setVerified(winners[0], true);
+        vm.prank(attester);
+        v.setVerified(winners[0], true);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+        assertEq(wmon.balanceOf(winners[0]), amts[0]);
+    }
+
+    function test_ClaimsCloseAtDeadline() public {
+        bytes32[][4] memory p = _publish();
+        vm.warp(T0 + 21 days + 24 hours + 30 days + 1);
+        vm.expectRevert(ChipBoardPrizeVault.ClaimsClosed.selector);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+    }
+
+    function test_AbandonedSeasonSweepsAfter60Days() public {
+        vm.warp(T0 + 21 days + 60 days);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.warp(T0 + 21 days + 60 days + 1);
+        v.sweep(S);
+        assertEq(wmon.balanceOf(treasury), 1000 ether);
+    }
+
+    function test_CannotFundAfterResults() public {
+        _publish();
+        vm.prank(treasury);
+        vm.expectRevert(ChipBoardPrizeVault.BadSeason.selector);
+        v.fund(S, 1 ether);
+    }
+}
+
+// ------------------------------------------------------------------ invariants
+
+contract VaultHandler is Test, Tree {
+    ChipBoardPrizeVault public v;
+    MockWMON public wmon;
+    address owner;
+    address signer;
+    address[4] public winners;
+    uint256[4] public amts;
+    bytes32 public root;
+    bytes32[][4] proofs;
+    uint256 public paidIn;
+    uint256 public t;
+    uint256 constant S = 1;
+
+    constructor(ChipBoardPrizeVault v_, MockWMON w_, address owner_, address signer_, uint256 t0) {
+        v = v_;
+        wmon = w_;
+        owner = owner_;
+        signer = signer_;
+        t = t0;
+        bytes32[4] memory l;
+        for (uint256 i; i < 4; i++) {
+            winners[i] = address(uint160(0xA000 + i));
+            amts[i] = (i + 1) * 10 ether;
+            l[i] = leaf(S, winners[i], amts[i]);
+        }
+        (root, proofs) = build(l);
+    }
+
+    function fund(uint96 a) external {
+        uint256 amt = uint256(a) % 200 ether;
+        wmon.mint(address(this), amt);
+        wmon.approve(address(v), amt);
+        try v.fund(S, amt) {
+            paidIn += amt;
+        } catch {
+            wmon.transfer(address(0xdead), amt);
+        }
+    }
+
+    function publish() external {
+        vm.prank(signer);
+        try v.publishResults(S, root, 100 ether) {} catch {}
+    }
+
+    function veto() external {
+        vm.prank(owner);
+        try v.vetoResults(S) {} catch {}
+    }
+
+    function claim(uint8 i) external {
+        uint256 k = i % 4;
+        try v.claimFor(S, winners[k], amts[k], proofs[k]) {} catch {}
+    }
+
+    function sweep() external {
+        try v.sweep(S) {} catch {}
+    }
+
+    function warp(uint32 dt) external {
+        t += uint256(dt) % 20 days;
+        vm.warp(t);
+    }
+}
+
+contract PrizeVaultInvariantTest is StdInvariant, Test {
+    ChipBoardPrizeVault v;
+    MockWMON wmon;
+    VaultHandler h;
+    address treasury = address(0x7EA5);
+
+    function setUp() public {
+        vm.warp(1_795_000_000);
+        wmon = new MockWMON();
+        v = new ChipBoardPrizeVault(address(wmon), address(this), treasury, address(0x5161), address(0));
+        v.createSeason(1, uint64(block.timestamp + 21 days), uint64(30 days));
+        h = new VaultHandler(v, wmon, address(this), address(0x5161), block.timestamp);
+        targetContract(address(h));
+    }
+
+    function _out() internal view returns (uint256 sum) {
+        sum = wmon.balanceOf(treasury);
+        for (uint256 i; i < 4; i++) sum += wmon.balanceOf(h.winners(i));
+    }
+
+    function invariant_Solvent() public view {
+        assertEq(wmon.balanceOf(address(v)), v.totalLocked());
+    }
+
+    function invariant_Conserved() public view {
+        assertEq(v.totalLocked() + _out(), h.paidIn());
+    }
+
+    function invariant_NeverPaysMoreThanTheRoot() public view {
+        (,,,,,, uint256 total, uint256 claimed,,) = v.seasons(1);
+        assertLe(claimed, total == 0 ? claimed : total);
+        uint256 w;
+        for (uint256 i; i < 4; i++) w += wmon.balanceOf(h.winners(i));
+        assertLe(w, 100 ether, "winners never receive more than the published total");
+    }
+}
