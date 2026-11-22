@@ -612,3 +612,49 @@ func TestAnonymousAndRateLimit(t *testing.T) {
 		t.Errorf("a rate-limited message still placed chips: %v", got)
 	}
 }
+
+func seasonCfg(c *Config) {
+	c.Season = &engine.SeasonConfig{ID: 1, StartMs: T0 - 3_600_000, EndMs: T0 + 3_600_000, MinRounds: 1}
+	c.Prizes = engine.Prizes{Score: []string{"250000000000000000000"}}
+}
+
+func TestSeasonStandingsSurviveRestart(t *testing.T) {
+	w := newWorld(t, price.RuleComposite, seasonCfg)
+	for k := K0; k <= K0+5; k++ {
+		w.boundary(k)
+		if k <= K0+1 {
+			w.set("ana", k, 6, 100)
+			w.set("beto", k, 3, 40)
+		}
+	}
+	before, ok := w.hub.Season(10, "ana")
+	if !ok || before.Players != 2 || before.You[engine.BoardScore] == nil {
+		t.Fatalf("before restart: %+v", before)
+	}
+	w.hub.log.Close()
+	w.hub = w.newHub(price.RuleComposite, seasonCfg)
+	if err := w.hub.Boot(w.dir); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := w.hub.Season(10, "ana")
+	for _, kind := range []string{engine.BoardScore, engine.BoardAccuracy, engine.BoardBest} {
+		if len(after.Boards[kind]) != len(before.Boards[kind]) {
+			t.Fatalf("%s board changed across restart: %+v vs %+v", kind, after.Boards[kind], before.Boards[kind])
+		}
+		for i := range after.Boards[kind] {
+			if after.Boards[kind][i] != before.Boards[kind][i] {
+				t.Fatalf("%s board line %d changed: %+v vs %+v", kind, i, after.Boards[kind][i], before.Boards[kind][i])
+			}
+		}
+	}
+	if after.Ended || after.Results != nil {
+		t.Fatal("results must not be served before the season ends")
+	}
+}
+
+func TestNoSeasonConfigured(t *testing.T) {
+	w := newWorld(t, price.RuleComposite, nil)
+	if _, ok := w.hub.Season(10, ""); ok {
+		t.Fatal("no season configured must report none")
+	}
+}

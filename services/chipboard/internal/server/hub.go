@@ -6,8 +6,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,6 +46,9 @@ type Config struct {
 	FeedMode        string
 	PxPerSec        int  // price ticks per second to each client, 1-4
 	Pprof           bool // PPROF=1: serve /debug/pprof (profiling; off by default)
+	// Season, when set, also scores a multi-week tournament season (SEASON_* settings).
+	Season *engine.SeasonConfig
+	Prizes engine.Prizes
 }
 
 func DefaultConfig() Config {
@@ -63,10 +68,12 @@ type Hub struct {
 
 	// mu guards the game, the tournament, the connection table, and the
 	// order of lines in the event log.
-	mu    sync.Mutex
-	game  *engine.Game
-	tour  *engine.Tournament
-	conns map[string]*client
+	mu   sync.Mutex
+	game *engine.Game
+	tour *engine.Tournament
+	// season is nil when no season is configured. Guarded by mu, like tour.
+	season *engine.Season
+	conns  map[string]*client
 
 	nConns    atomic.Int64
 	msgsIn    atomic.Int64
@@ -107,6 +114,9 @@ func NewHub(cfg Config, d Deps) (*Hub, error) {
 		now: d.Now, logf: d.Logf, fatalf: d.Fatalf,
 		game: engine.NewGame(), tour: engine.NewTournament(cfg.QualifyRounds),
 		conns: map[string]*client{}, metrics: map[string]int64{},
+	}
+	if cfg.Season != nil {
+		h.season = engine.NewSeason(*cfg.Season)
 	}
 	if h.now == nil {
 		h.now = time.Now
@@ -158,6 +168,10 @@ func (h *Hub) Boot(logDir string) error {
 	if err != nil {
 		return err
 	}
+	seasonRounds, err := h.restoreSeason(logDir, now)
+	if err != nil {
+		return err
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for p, n := range rounds {
@@ -167,7 +181,7 @@ func (h *Hub) Boot(logDir string) error {
 		"feed": h.cfg.FeedMode, "sigmaMinSamples": h.cfg.SigmaMinSamples, "settleDelayMs": h.cfg.SettleDelayMs,
 		"qualifyRounds": h.cfg.QualifyRounds, "voidPerplStaleMs": h.book.Cfg.PerplStaleMs,
 		"voidDivergenceBps": h.book.Cfg.DivergenceBps, "freshMs": h.book.Cfg.FreshMs, "minVenues": h.book.Cfg.MinVenues,
-		"restoredPlayers": len(rounds), "day": day,
+		"restoredPlayers": len(rounds), "day": day, "restoredSeasonRounds": seasonRounds,
 	}})
 	return h.log.Flush()
 }
@@ -285,6 +299,11 @@ func (h *Hub) closeRound(now, id int64, px float64, void string, snap *price.Sna
 	landed := round.Landed
 	for _, s := range scores {
 		h.tour.Record(day, s.Player, s.Points)
+	}
+	if h.season != nil {
+		for _, s := range scores {
+			h.season.Record(round.CloseMs, s.Player, s.Points)
+		}
 	}
 	lb := h.tour.Leaderboard(day)
 	byPlayer := make(map[string]engine.Standing, len(lb))
@@ -463,6 +482,106 @@ func (h *Hub) helloLocked(player string, trail [][2]float64) []byte {
 		}
 	}
 	return mustJSON(msg)
+}
+
+// restoreSeason rebuilds the season's standings from every event log file the season has
+// touched. Each round counts once, by its close time, exactly as when it was settled.
+func (h *Hub) restoreSeason(logDir string, now int64) (int, error) {
+	if h.season == nil {
+		return 0, nil
+	}
+	cfg := h.season.Cfg
+	end := now
+	if cfg.EndMs < end {
+		end = cfg.EndMs
+	}
+	seen := map[string]bool{}
+	n := 0
+	for ms := cfg.StartMs - 86_400_000; ms <= end+86_400_000; ms += 86_400_000 {
+		path := eventlog.FileFor(logDir, ms)
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		_, err := eventlog.Read(path, func(ev eventlog.Event) error {
+			if ev.Ev != eventlog.EvScores {
+				return nil
+			}
+			_, _, closeMs := engine.Times(ev.Round)
+			if !h.season.Counts(closeMs) {
+				return nil
+			}
+			n++
+			for _, sc := range ev.Scores {
+				h.season.Record(closeMs, sc.Player, sc.Points)
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, err
+		}
+	}
+	return n, nil
+}
+
+// SeasonView is what /season serves.
+type SeasonView struct {
+	ID        int                            `json:"id"`
+	StartMs   int64                          `json:"startMs"`
+	EndMs     int64                          `json:"endMs"`
+	MinRounds int                            `json:"minRounds"`
+	Ended     bool                           `json:"ended"`
+	Players   int                            `json:"players"`
+	Boards    map[string][]engine.SeasonLine `json:"boards"`
+	Weeks     [][]engine.SeasonLine          `json:"weeks"`
+	You       map[string]*engine.SeasonLine  `json:"you,omitempty"`
+	Results   []engine.Award                 `json:"results,omitempty"` // only once the season has ended
+}
+
+// Season returns the season's boards (top `limit` each), each week's top 3, the given
+// player's own line on every board, and, once it has ended, the full results list.
+func (h *Hub) Season(limit int, player string) (*SeasonView, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.season == nil {
+		return nil, false
+	}
+	s := h.season
+	now := h.nowMs()
+	v := &SeasonView{ID: s.Cfg.ID, StartMs: s.Cfg.StartMs, EndMs: s.Cfg.EndMs, MinRounds: s.Cfg.MinRounds,
+		Ended: s.Ended(now), Boards: map[string][]engine.SeasonLine{}}
+	for _, kind := range []string{engine.BoardScore, engine.BoardAccuracy, engine.BoardBest} {
+		b := s.Board(kind)
+		if kind == engine.BoardScore {
+			v.Players = len(b)
+		}
+		if player != "" {
+			for i := range b {
+				if b[i].Player == player {
+					if v.You == nil {
+						v.You = map[string]*engine.SeasonLine{}
+					}
+					line := b[i]
+					v.You[kind] = &line
+				}
+			}
+		}
+		if limit > 0 && len(b) > limit {
+			b = b[:limit]
+		}
+		v.Boards[kind] = b
+	}
+	for w := 0; w < s.Weeks(); w++ {
+		wb := s.WeekBoard(w)
+		if len(wb) > 3 {
+			wb = wb[:3]
+		}
+		v.Weeks = append(v.Weeks, wb)
+	}
+	if v.Ended {
+		v.Results = s.Results(h.cfg.Prizes)
+	}
+	return v, true
 }
 
 // Leaderboard returns the top of a day's standings.

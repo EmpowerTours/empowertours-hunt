@@ -19,6 +19,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("/healthz", h.serveHealth)
 	mux.HandleFunc("/metrics", h.serveMetrics)
 	mux.HandleFunc("/leaderboard", h.serveLeaderboard)
+	mux.HandleFunc("/season", h.serveSeason)
 	if h.cfg.Pprof {
 		mux.HandleFunc("/debug/pprof/", pprof.Index)
 		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
@@ -107,4 +108,25 @@ func (h *Hub) serveLeaderboard(w http.ResponseWriter, r *http.Request) {
 	day, lb, n := h.Leaderboard(r.URL.Query().Get("day"), limit)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"day": day, "zone": engine.TournamentZone, "players": n, "qualifyRounds": h.cfg.QualifyRounds, "standings": lb})
+}
+
+// serveSeason serves the tournament season: GET /season?limit=10&player=<id>.
+// 404 when no season is configured.
+func (h *Hub) serveSeason(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	limit := 10
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 100 {
+		limit = n
+	}
+	v, ok := h.Season(limit, r.URL.Query().Get("player"))
+	if !ok {
+		http.Error(w, "no season", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
 }

@@ -23,8 +23,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"os"
 	"os/signal"
@@ -34,6 +37,7 @@ import (
 	"time"
 
 	"github.com/EmpowerTours/empowertours-hunt/services/chipboard/internal/auth"
+	"github.com/EmpowerTours/empowertours-hunt/services/chipboard/internal/engine"
 	"github.com/EmpowerTours/empowertours-hunt/services/chipboard/internal/eventlog"
 	"github.com/EmpowerTours/empowertours-hunt/services/chipboard/internal/feed"
 	"github.com/EmpowerTours/empowertours-hunt/services/chipboard/internal/price"
@@ -78,6 +82,15 @@ func main() {
 	cfg.DevAnon = os.Getenv("DEV_ANON") == "1"
 	cfg.Pprof = os.Getenv("PPROF") == "1"
 	cfg.FeedMode = env("FEED", "live")
+	if id := os.Getenv("SEASON_ID"); id != "" {
+		sc, pz, err := seasonFromEnv(id)
+		if err != nil {
+			log.Fatalf("season config: %v", err)
+		}
+		cfg.Season, cfg.Prizes = sc, pz
+		log.Printf("season %d: %s to %s, %d rounds to qualify", sc.ID,
+			time.UnixMilli(sc.StartMs).UTC().Format(time.RFC3339), time.UnixMilli(sc.EndMs).UTC().Format(time.RFC3339), sc.MinRounds)
+	}
 	if o := os.Getenv("ALLOWED_ORIGINS"); o != "" {
 		for _, s := range strings.Split(o, ",") {
 			if s = strings.TrimSpace(s); s != "" {
@@ -145,4 +158,48 @@ func main() {
 	}
 	hub.Shutdown()
 	log.Print("chipboard stopped")
+}
+
+// seasonFromEnv reads SEASON_START / SEASON_END (RFC 3339), SEASON_MIN_ROUNDS and
+// SEASON_PRIZES, a JSON object {"score":[wei...],"accuracy":[...],"best":[...],"weekly":[...]}
+// with decimal wei strings. Anything malformed stops the server: a season must never run on
+// rules nobody set.
+func seasonFromEnv(idStr string) (*engine.SeasonConfig, engine.Prizes, error) {
+	var pz engine.Prizes
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		return nil, pz, fmt.Errorf("SEASON_ID %q must be a positive integer", idStr)
+	}
+	start, err := time.Parse(time.RFC3339, os.Getenv("SEASON_START"))
+	if err != nil {
+		return nil, pz, fmt.Errorf("SEASON_START: %v", err)
+	}
+	end, err := time.Parse(time.RFC3339, os.Getenv("SEASON_END"))
+	if err != nil {
+		return nil, pz, fmt.Errorf("SEASON_END: %v", err)
+	}
+	if !end.After(start) {
+		return nil, pz, fmt.Errorf("SEASON_END must be after SEASON_START")
+	}
+	minRounds := int(envNum("SEASON_MIN_ROUNDS", 100))
+	if minRounds < 1 {
+		return nil, pz, fmt.Errorf("SEASON_MIN_ROUNDS must be at least 1")
+	}
+	if raw := os.Getenv("SEASON_PRIZES"); raw != "" {
+		var j struct{ Score, Accuracy, Best, Weekly []string }
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&j); err != nil {
+			return nil, pz, fmt.Errorf("SEASON_PRIZES: %v", err)
+		}
+		for _, list := range [][]string{j.Score, j.Accuracy, j.Best, j.Weekly} {
+			for _, v := range list {
+				if n, ok := new(big.Int).SetString(v, 10); !ok || n.Sign() <= 0 {
+					return nil, pz, fmt.Errorf("SEASON_PRIZES: %q is not a positive wei amount", v)
+				}
+			}
+		}
+		pz = engine.Prizes{Score: j.Score, Accuracy: j.Accuracy, Best: j.Best, Weekly: j.Weekly}
+	}
+	return &engine.SeasonConfig{ID: id, StartMs: start.UnixMilli(), EndMs: end.UnixMilli(), MinRounds: minRounds}, pz, nil
 }
