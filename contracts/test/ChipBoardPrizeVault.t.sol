@@ -147,19 +147,121 @@ contract PrizeVaultTest is Test, Tree {
         v.vetoResults(S);
     }
 
-    function test_KycSwitch() public {
-        bytes32[][4] memory p = _publish();
+    function test_KycIsFixedPerSeasonAndOneWay() public {
         vm.prank(owner);
         v.setKycRequired(true);
+        // Season S was created with KYC off and stays that way: the switch cannot freeze it.
+        bytes32[][4] memory p = _publish();
         vm.warp(T0 + 22 days);
-        vm.expectRevert(ChipBoardPrizeVault.NotVerified.selector);
         v.claimFor(S, winners[0], amts[0], p[0]);
+
+        // A season created after the switch requires KYC.
+        uint256 S2 = 2;
+        vm.prank(owner);
+        v.createSeason(S2, uint64(block.timestamp + 1 days), uint64(30 days));
+        (,,,,,,, bool kyc,,,,) = v.seasons(S2);
+        assertTrue(kyc);
         vm.expectRevert(ChipBoardPrizeVault.NotAttester.selector);
-        v.setVerified(winners[0], true);
+        v.setVerified(winners[1]);
         vm.prank(attester);
-        v.setVerified(winners[0], true);
+        v.setVerified(winners[1]);
+        assertTrue(v.verified(winners[1]));
+    }
+
+    function test_AttesterCannotBeRemoved() public {
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.AttesterRequired.selector);
+        v.proposeRoles(treasury, signer, address(0));
+    }
+
+    /// cb-001 Medium: a role change used to apply at once, so the owner could become the
+    /// results signer (or the treasury) and take a pool before anyone noticed.
+    function test_RoleChangeWaitsTheDelay() public {
+        vm.prank(owner);
+        v.proposeRoles(owner, owner, attester);
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.NotReady.selector);
+        v.applyRoles();
+        assertEq(v.resultsSigner(), signer);
+        vm.warp(block.timestamp + 48 hours);
+        vm.expectRevert(); // not owner
+        v.applyRoles();
+        vm.prank(owner);
+        v.applyRoles();
+        assertEq(v.resultsSigner(), owner);
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.NothingPending.selector);
+        v.applyRoles();
+    }
+
+    function test_CancelledRoleChangeNeverApplies() public {
+        vm.startPrank(owner);
+        v.proposeRoles(owner, owner, attester);
+        v.cancelRoles();
+        vm.warp(block.timestamp + 48 hours);
+        vm.expectRevert(ChipBoardPrizeVault.NothingPending.selector);
+        v.applyRoles();
+        vm.stopPrank();
+        assertEq(v.treasury(), treasury);
+    }
+
+    /// cb-001 Medium: a veto after endsAt + ABANDON_AFTER used to make the season sweepable
+    /// at once, sending the pool to the treasury instead of the winners.
+    function test_LateVetoRestartsTheAbandonTimer() public {
+        (bytes32 root, bytes32[][4] memory p) = _tree();
+        vm.warp(T0 + 21 days + 60 days - 1 hours);
+        vm.prank(signer);
+        v.publishResults(S, root, 575 ether);
+        vm.warp(T0 + 21 days + 60 days + 1 hours); // past the old abandon deadline
+        vm.prank(owner);
+        v.vetoResults(S);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.prank(signer);
+        v.publishResults(S, root, 575 ether); // the signer can still republish
+        vm.warp(block.timestamp + 24 hours);
         v.claimFor(S, winners[0], amts[0], p[0]);
         assertEq(wmon.balanceOf(winners[0]), amts[0]);
+    }
+
+    function test_VetoedSeasonStillAbandonsEventually() public {
+        (bytes32 root,) = _tree();
+        vm.warp(T0 + 21 days);
+        vm.prank(signer);
+        v.publishResults(S, root, 575 ether);
+        vm.prank(owner);
+        v.vetoResults(S);
+        uint256 vetoAt = block.timestamp;
+        vm.warp(vetoAt + 60 days);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.warp(vetoAt + 60 days + 1);
+        v.sweep(S);
+        assertEq(wmon.balanceOf(treasury), 1000 ether);
+    }
+
+    function test_FundRefusedOnceAbandoned() public {
+        vm.warp(T0 + 21 days + 60 days + 1);
+        wmon.mint(address(this), 5 ether);
+        wmon.approve(address(v), 5 ether);
+        vm.expectRevert(ChipBoardPrizeVault.BadSeason.selector);
+        v.fund(S, 5 ether);
+    }
+
+    function test_SeasonLengthIsCapped() public {
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.BadSeason.selector);
+        v.createSeason(9, uint64(block.timestamp + 367 days), uint64(30 days));
+        vm.prank(owner);
+        v.createSeason(9, uint64(block.timestamp + 366 days), uint64(30 days));
+    }
+
+    function test_RecoverOnlySurplus() public {
+        wmon.mint(address(v), 3 ether); // sent by mistake, outside any pool
+        vm.prank(owner);
+        v.recoverToken(address(wmon), owner, 3 ether);
+        assertEq(wmon.balanceOf(owner), 3 ether);
+        assertEq(wmon.balanceOf(address(v)), v.totalLocked());
     }
 
     function test_ClaimsCloseAtDeadline() public {
@@ -281,7 +383,7 @@ contract PrizeVaultInvariantTest is StdInvariant, Test {
     }
 
     function invariant_NeverPaysMoreThanTheRoot() public view {
-        (,,,,,, uint256 total, uint256 claimed,,) = v.seasons(1);
+        (,,,,,,,,,, uint256 total, uint256 claimed) = v.seasons(1);
         assertLe(claimed, total == 0 ? claimed : total);
         uint256 w;
         for (uint256 i; i < 4; i++) w += wmon.balanceOf(h.winners(i));

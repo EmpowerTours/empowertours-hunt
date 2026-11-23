@@ -21,14 +21,14 @@ export const VAULT_ABI = parseAbi([
   "function publishResults(uint256 seasonId, bytes32 root, uint256 total)",
   "function claimFor(uint256 seasonId, address account, uint256 amount, bytes32[] proof)",
   "function claimed(uint256 seasonId, address account) view returns (bool)",
-  "function seasons(uint256) view returns (uint64 endsAt, uint64 resultsAt, uint64 claimWindow, bool exists, bytes32 root, uint256 funded, uint256 total, uint256 claimed, bool swept, uint8 vetoes)",
+  "function seasons(uint256) view returns (uint64 endsAt, uint64 resultsAt, uint64 lastVetoAt, uint32 claimWindow, bool exists, bool swept, uint8 vetoes, bool kyc, bytes32 root, uint256 funded, uint256 total, uint256 claimed)",
   "function claimsOpenAt(uint256 seasonId) view returns (uint256)",
 ]);
 
 export const TROPHY_ABI = parseAbi([
   "function publishAwards(uint256 seasonId, bytes32 root)",
   "function mintFor(uint256 seasonId, address account, uint8 kind, uint8 rank, bytes32[] proof) returns (uint256)",
-  "function minted(uint256 seasonId, address account, uint8 kind) view returns (bool)",
+  "function minted(uint256 seasonId, address account, uint8 kind, uint8 rank) view returns (bool)",
   "function awardsRoot(uint256 seasonId) view returns (bytes32)",
 ]);
 
@@ -95,7 +95,7 @@ export async function publishRoots(
       functionName: "seasons",
       args: [seasonId],
     });
-    const [, resultsAt, , , root] = s;
+    const [, resultsAt, , , , , , , root] = s;
     if (resultsAt === 0n) {
       log(
         `prize results: ${await send(c, c.signer, c.vault, VAULT_ABI, "publishResults", [seasonId, out.prizes.root, out.prizes.total])}`,
@@ -121,7 +121,7 @@ export async function deliver(
       address: c.trophy,
       abi: TROPHY_ABI,
       functionName: "minted",
-      args: [seasonId, l.account, l.kind],
+      args: [seasonId, l.account, l.kind, l.rank],
     });
     if (done) {
       result.skipped++;

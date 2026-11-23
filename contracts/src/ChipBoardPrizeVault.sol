@@ -27,8 +27,14 @@ import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
  *      exists. The only exits are winners' claims and the post-deadline sweep to the
  *      treasury; a season that never gets final results can be swept after ABANDON_AFTER.
  *
- *      When `kycRequired` is on, a claim also needs `verified[account]`, set by the attester
- *      (the identity-check webhook) — switched on only if the legal answer requires it.
+ *      When a season was created with KYC on, a claim also needs `verified[account]`, set by
+ *      the attester (the identity-check webhook) — switched on only if the legal answer
+ *      requires it. The KYC rule is fixed per season at creation, and a verification can
+ *      never be revoked, so neither can be used to freeze winners out of a live season.
+ *
+ *      Trust model: the owner (admin Safe) and the results signer are trusted to publish the
+ *      true leaderboard. Changing the treasury, the signer or the attester takes ROLE_DELAY
+ *      (48 h) and is announced on chain first, so a role swap can never land unseen.
  */
 contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -36,14 +42,23 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     struct Season {
         uint64 endsAt;
         uint64 resultsAt; // 0 until a root is published
-        uint64 claimWindow;
+        uint64 lastVetoAt; // the abandon timer restarts from the latest veto
+        uint32 claimWindow;
         bool exists;
+        bool swept;
+        uint8 vetoes;
+        bool kyc; // kycRequired when the season was created; fixed for the season
         bytes32 root;
         uint256 funded;
         uint256 total; // sum of all prizes in the root
         uint256 claimed;
-        bool swept;
-        uint8 vetoes;
+    }
+
+    struct PendingRoles {
+        address treasury;
+        address resultsSigner;
+        address attester;
+        uint64 readyAt; // 0 = nothing pending
     }
 
     uint256 public constant DISPUTE_WINDOW = 24 hours;
@@ -51,6 +66,10 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_CLAIM_WINDOW = 180 days;
     /// @notice A season without final results by this long after its end can be swept.
     uint256 public constant ABANDON_AFTER = 60 days;
+    /// @notice Longest a season may run, so a mistyped end time cannot lock a pool forever.
+    uint256 public constant MAX_SEASON_LENGTH = 366 days;
+    /// @notice Delay between announcing a role change and applying it.
+    uint256 public constant ROLE_DELAY = 48 hours;
     /// @notice Vetoes allowed per season. Without a cap, repeated vetoes could run out the
     ///         abandon timer and send the pool to the treasury instead of the winners.
     uint8 public constant MAX_VETOES = 2;
@@ -59,7 +78,9 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     address public treasury;
     address public resultsSigner;
     address public attester;
+    /// @notice KYC rule for seasons created from now on (existing seasons keep theirs).
     bool public kycRequired;
+    PendingRoles public pendingRoles;
 
     mapping(uint256 => Season) public seasons;
     mapping(uint256 => mapping(address => bool)) public claimed;
@@ -67,7 +88,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     /// @notice Sum of every season's funded-but-not-yet-paid-or-swept pool.
     uint256 public totalLocked;
 
-    event SeasonCreated(uint256 indexed seasonId, uint64 endsAt, uint64 claimWindow);
+    event SeasonCreated(uint256 indexed seasonId, uint64 endsAt, uint64 claimWindow, bool kyc);
     event SeasonFunded(uint256 indexed seasonId, address indexed from, uint256 amount, uint256 funded);
     event ResultsPublished(uint256 indexed seasonId, bytes32 root, uint256 total, uint256 claimsOpenAt);
     event ResultsVetoed(uint256 indexed seasonId, bytes32 root);
@@ -75,6 +96,9 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     event Swept(uint256 indexed seasonId, uint256 amount);
     event Verified(address indexed account, bool ok);
     event RolesSet(address treasury, address resultsSigner, address attester);
+    event RolesProposed(address treasury, address resultsSigner, address attester, uint256 readyAt);
+    event RolesCancelled();
+    event TokenRecovered(address indexed token, address indexed to, uint256 amount);
     event KycRequiredSet(bool required);
 
     error ZeroAddress();
@@ -86,6 +110,10 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     error ResultsFinal();
     error NoResults();
     error OverFunded(uint256 total, uint256 funded);
+    error OverClaimed(uint256 claimed, uint256 total);
+    error NotReady();
+    error NothingPending();
+    error AttesterRequired();
     error ClaimsNotOpen();
     error ClaimsClosed();
     error AlreadyClaimed();
@@ -110,16 +138,31 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
 
     function createSeason(uint256 seasonId, uint64 endsAt, uint64 claimWindow) external onlyOwner {
         if (seasons[seasonId].exists) revert SeasonExists();
-        if (endsAt <= block.timestamp) revert BadSeason();
+        if (endsAt <= block.timestamp || endsAt > block.timestamp + MAX_SEASON_LENGTH) revert BadSeason();
         if (claimWindow < MIN_CLAIM_WINDOW || claimWindow > MAX_CLAIM_WINDOW) revert BadSeason();
-        seasons[seasonId] = Season(endsAt, 0, claimWindow, true, bytes32(0), 0, 0, 0, false, 0);
-        emit SeasonCreated(seasonId, endsAt, claimWindow);
+        seasons[seasonId] = Season({
+            endsAt: endsAt,
+            resultsAt: 0,
+            lastVetoAt: 0,
+            claimWindow: uint32(claimWindow),
+            exists: true,
+            swept: false,
+            vetoes: 0,
+            kyc: kycRequired,
+            root: bytes32(0),
+            funded: 0,
+            total: 0,
+            claimed: 0
+        });
+        emit SeasonCreated(seasonId, endsAt, claimWindow, kycRequired);
     }
 
     /// @notice Add to a season's prize pool. Anyone may fund (the treasury, a sponsor).
+    ///         Refused once the season is sweepable as abandoned, so a deposit can never go
+    ///         straight to the treasury.
     function fund(uint256 seasonId, uint256 amount) external nonReentrant {
         Season storage s = seasons[seasonId];
-        if (!s.exists || s.resultsAt != 0 || s.swept) revert BadSeason();
+        if (!s.exists || s.resultsAt != 0 || s.swept || _abandoned(s)) revert BadSeason();
         uint256 before = token.balanceOf(address(this));
         token.safeTransferFrom(msg.sender, address(this), amount);
         uint256 got = token.balanceOf(address(this)) - before;
@@ -157,6 +200,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         if (block.timestamp >= s.resultsAt + DISPUTE_WINDOW) revert ResultsFinal();
         if (s.vetoes >= MAX_VETOES) revert ResultsFinal();
         s.vetoes++;
+        s.lastVetoAt = uint64(block.timestamp);
         emit ResultsVetoed(seasonId, s.root);
         s.root = bytes32(0);
         s.total = 0;
@@ -177,14 +221,14 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         if (block.timestamp < opens) revert ClaimsNotOpen();
         if (block.timestamp > opens + s.claimWindow || s.swept) revert ClaimsClosed();
         if (claimed[seasonId][account]) revert AlreadyClaimed();
-        if (kycRequired && !verified[account]) revert NotVerified();
+        if (s.kyc && !verified[account]) revert NotVerified();
 
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(seasonId, account, amount))));
         if (!MerkleProof.verifyCalldata(proof, s.root, leaf)) revert BadProof();
 
         claimed[seasonId][account] = true;
         s.claimed += amount;
-        if (s.claimed > s.total) revert OverFunded(s.claimed, s.total); // a root can never pay more than it declared
+        if (s.claimed > s.total) revert OverClaimed(s.claimed, s.total); // a root can never pay more than it declared
         totalLocked -= amount;
         token.safeTransfer(account, amount);
         emit PrizeClaimed(seasonId, account, amount);
@@ -197,8 +241,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         if (!s.exists || s.swept) revert NotSweepable();
         bool closed = s.resultsAt != 0
             && block.timestamp > uint256(s.resultsAt) + DISPUTE_WINDOW + s.claimWindow;
-        bool abandoned = s.resultsAt == 0 && block.timestamp > uint256(s.endsAt) + ABANDON_AFTER;
-        if (!closed && !abandoned) revert NotSweepable();
+        if (!closed && !_abandoned(s)) revert NotSweepable();
         s.swept = true;
         uint256 left = s.funded - s.claimed;
         totalLocked -= left;
@@ -206,37 +249,74 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         emit Swept(seasonId, left);
     }
 
+    /// @dev No final results, and ABANDON_AFTER has passed since the season's end or its
+    ///      latest veto, whichever is later. A veto therefore always leaves the signer a full
+    ///      ABANDON_AFTER to republish before the pool can go to the treasury.
+    function _abandoned(Season storage s) internal view returns (bool) {
+        if (s.resultsAt != 0) return false;
+        uint256 from = s.lastVetoAt > s.endsAt ? s.lastVetoAt : s.endsAt;
+        return block.timestamp > from + ABANDON_AFTER;
+    }
+
     // ------------------------------------------------------------- identity
 
-    function setVerified(address account, bool ok) external {
+    /// @notice Mark `account` as identity-checked. One-way: a verification cannot be revoked,
+    ///         so the attester can never freeze a winner out of a claim.
+    function setVerified(address account) external {
         if (msg.sender != attester) revert NotAttester();
-        verified[account] = ok;
-        emit Verified(account, ok);
+        if (account == address(0)) revert ZeroAddress();
+        verified[account] = true;
+        emit Verified(account, true);
     }
 
     // ------------------------------------------------------------------ admin
 
-    function setRoles(address treasury_, address resultsSigner_, address attester_) external onlyOwner {
+    /// @notice Announce new roles; they apply ROLE_DELAY later via `applyRoles`. Once an
+    ///         attester is set it can be replaced but never removed.
+    function proposeRoles(address treasury_, address resultsSigner_, address attester_) external onlyOwner {
         if (treasury_ == address(0) || resultsSigner_ == address(0)) revert ZeroAddress();
-        treasury = treasury_;
-        resultsSigner = resultsSigner_;
-        attester = attester_;
-        emit RolesSet(treasury_, resultsSigner_, attester_);
+        if (attester_ == address(0) && (attester != address(0) || kycRequired)) revert AttesterRequired();
+        uint64 readyAt = uint64(block.timestamp + ROLE_DELAY);
+        pendingRoles = PendingRoles(treasury_, resultsSigner_, attester_, readyAt);
+        emit RolesProposed(treasury_, resultsSigner_, attester_, readyAt);
     }
 
+    function cancelRoles() external onlyOwner {
+        if (pendingRoles.readyAt == 0) revert NothingPending();
+        delete pendingRoles;
+        emit RolesCancelled();
+    }
+
+    function applyRoles() external onlyOwner {
+        PendingRoles memory p = pendingRoles;
+        if (p.readyAt == 0) revert NothingPending();
+        if (block.timestamp < p.readyAt) revert NotReady();
+        if (p.attester == address(0) && (attester != address(0) || kycRequired)) revert AttesterRequired();
+        delete pendingRoles;
+        treasury = p.treasury;
+        resultsSigner = p.resultsSigner;
+        attester = p.attester;
+        emit RolesSet(p.treasury, p.resultsSigner, p.attester);
+    }
+
+    /// @notice KYC rule for seasons created after this call; live seasons keep their own.
     function setKycRequired(bool required) external onlyOwner {
+        if (required && attester == address(0)) revert AttesterRequired();
         kycRequired = required;
         emit KycRequiredSet(required);
     }
 
-    /// @notice Recover tokens sent here by mistake. Can never touch a prize pool.
-    function recoverToken(address token_, address to, uint256 amount) external onlyOwner {
+    /// @notice Recover tokens sent here by mistake. Can never touch a prize pool: whatever
+    ///         token is moved, the vault must still hold every locked prize afterwards.
+    function recoverToken(address token_, address to, uint256 amount) external onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         if (token_ == address(token)) {
             uint256 bal = token.balanceOf(address(this));
             if (bal < totalLocked || amount > bal - totalLocked) revert WouldTakeLockedFunds();
         }
         IERC20(token_).safeTransfer(to, amount);
+        if (token.balanceOf(address(this)) < totalLocked) revert WouldTakeLockedFunds();
+        emit TokenRecovered(token_, to, amount);
     }
 
     function renounceOwnership() public view override onlyOwner {

@@ -42,7 +42,8 @@ contract ChipBoardTrophy is ERC721, Ownable2Step {
     mapping(uint256 => bytes32) public awardsRoot; // seasonId => root
     mapping(uint256 => Trophy) public trophyOf; // tokenId => trophy
     /// @dev seasonId => account => kind => minted. One of each kind per season per player.
-    mapping(uint256 => mapping(address => mapping(uint8 => bool))) public minted;
+    /// @dev seasonId => account => award slot (see `_slot`) => minted
+    mapping(uint256 => mapping(address => mapping(uint16 => bool))) internal _minted;
 
     event AwardsPublished(uint256 indexed seasonId, bytes32 root);
     event TrophyMinted(uint256 indexed tokenId, address indexed to, uint256 indexed seasonId, uint8 kind, uint8 rank);
@@ -51,6 +52,7 @@ contract ChipBoardTrophy is ERC721, Ownable2Step {
     error NotSigner();
     error ZeroAddress();
     error NoAwards();
+    error BadSeason();
     error AlreadyMinted();
     error BadProof();
     error BadKind();
@@ -68,6 +70,7 @@ contract ChipBoardTrophy is ERC721, Ownable2Step {
     function publishAwards(uint256 seasonId, bytes32 root) external {
         if (msg.sender != awardsSigner) revert NotSigner();
         if (root == bytes32(0)) revert NoAwards();
+        if (seasonId > type(uint32).max) revert BadSeason();
         awardsRoot[seasonId] = root;
         emit AwardsPublished(seasonId, root);
     }
@@ -81,15 +84,26 @@ contract ChipBoardTrophy is ERC721, Ownable2Step {
         if (kind > KIND_PLAYER) revert BadKind();
         bytes32 root = awardsRoot[seasonId];
         if (root == bytes32(0)) revert NoAwards();
-        if (minted[seasonId][account][kind]) revert AlreadyMinted();
+        uint16 slot = _slot(kind, rank);
+        if (_minted[seasonId][account][slot]) revert AlreadyMinted();
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(seasonId, account, kind, rank))));
         if (!MerkleProof.verifyCalldata(proof, root, leaf)) revert BadProof();
 
-        minted[seasonId][account][kind] = true;
+        _minted[seasonId][account][slot] = true;
         tokenId = ++totalMinted;
         trophyOf[tokenId] = Trophy(uint32(seasonId), kind, rank);
         _mint(account, tokenId);
         emit TrophyMinted(tokenId, account, seasonId, kind, rank);
+    }
+
+    /// @notice Whether `account`'s award (kind, rank) for the season is already minted. Every
+    ///         kind is one per season except weekly, which is one per week (rank = week).
+    function minted(uint256 seasonId, address account, uint8 kind, uint8 rank) external view returns (bool) {
+        return _minted[seasonId][account][_slot(kind, rank)];
+    }
+
+    function _slot(uint8 kind, uint8 rank) internal pure returns (uint16) {
+        return kind == KIND_WEEKLY ? uint16(0x100) | rank : uint16(kind);
     }
 
     // ------------------------------------------------------------- soulbound
@@ -133,10 +147,12 @@ contract ChipBoardTrophy is ERC721, Ownable2Step {
     function _place(Trophy memory t) internal pure returns (string memory) {
         if (t.kind == KIND_PLAYER) return "Played the season";
         if (t.kind == KIND_WEEKLY) return string.concat("Week ", uint256(t.rank).toString());
-        if (t.rank == 1) return "1st";
-        if (t.rank == 2) return "2nd";
-        if (t.rank == 3) return "3rd";
-        return string.concat(uint256(t.rank).toString(), "th");
+        uint256 r = t.rank;
+        uint256 teen = r % 100;
+        string memory suffix = (teen >= 11 && teen <= 13)
+            ? "th"
+            : r % 10 == 1 ? "st" : r % 10 == 2 ? "nd" : r % 10 == 3 ? "rd" : "th";
+        return string.concat(r.toString(), suffix);
     }
 
     function _medal(Trophy memory t) internal pure returns (string memory) {
