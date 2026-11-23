@@ -264,6 +264,77 @@ contract PrizeVaultTest is Test, Tree {
         assertEq(wmon.balanceOf(address(v)), v.totalLocked());
     }
 
+    /// cb-002 Medium: a stolen signer republished after each veto until the cap ran out.
+    function test_StolenSignerIsRevokedAndVetoedInOneGo() public {
+        (bytes32 root, bytes32[][4] memory p) = _tree();
+        address thief = makeAddr("thief");
+        bytes32 bad = leaf(S, thief, 1000 ether);
+        vm.warp(T0 + 21 days);
+        vm.prank(signer);
+        v.publishResults(S, bad, 1000 ether);
+        vm.startPrank(owner); // one Safe transaction: revoke, then veto
+        v.revokeResultsSigner();
+        v.vetoResults(S);
+        vm.stopPrank();
+        vm.prank(signer);
+        vm.expectRevert(ChipBoardPrizeVault.NotSigner.selector);
+        v.publishResults(S, bad, 1000 ether);
+        assertEq(v.resultsSigner(), address(0));
+
+        address fresh = makeAddr("freshSigner");
+        vm.prank(owner);
+        v.proposeRoles(treasury, fresh, attester);
+        vm.warp(block.timestamp + 48 hours);
+        vm.prank(owner);
+        v.applyRoles();
+        vm.prank(fresh);
+        v.publishResults(S, root, 575 ether);
+        vm.warp(block.timestamp + 24 hours);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+        assertEq(wmon.balanceOf(winners[0]), amts[0]);
+        assertEq(wmon.balanceOf(thief), 0);
+    }
+
+    function test_RevokeDropsPendingReappointment() public {
+        vm.startPrank(owner);
+        v.proposeRoles(treasury, signer, attester);
+        v.revokeResultsSigner();
+        vm.warp(block.timestamp + 48 hours);
+        vm.expectRevert(ChipBoardPrizeVault.NothingPending.selector);
+        v.applyRoles();
+        vm.stopPrank();
+    }
+
+    function test_OnlyOwnerRevokes() public {
+        vm.prank(signer);
+        vm.expectRevert();
+        v.revokeResultsSigner();
+    }
+
+    /// cb-002 Medium: an identity-check outage used to cost KYC winners their prizes.
+    function test_KycSeasonsGetGraceToClaim() public {
+        vm.prank(owner);
+        v.setKycRequired(true);
+        uint256 S2 = 2;
+        uint64 end = uint64(block.timestamp + 1 days);
+        vm.prank(owner);
+        v.createSeason(S2, end, uint64(7 days));
+        vm.prank(treasury);
+        v.fund(S2, 0); // zero is fine; pool funding is covered elsewhere
+        bytes32 l = leaf(S2, winners[0], 0);
+        vm.warp(end);
+        vm.prank(signer);
+        v.publishResults(S2, l, 0);
+        uint256 deadline = v.claimDeadline(S2);
+        assertEq(deadline, uint256(end) + 24 hours + 7 days + 90 days);
+        vm.warp(uint256(end) + 24 hours + 7 days + 1);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S2);
+        vm.prank(attester);
+        v.setVerified(winners[0]);
+        v.claimFor(S2, winners[0], 0, new bytes32[](0));
+    }
+
     function test_ClaimsCloseAtDeadline() public {
         bytes32[][4] memory p = _publish();
         vm.warp(T0 + 21 days + 24 hours + 30 days + 1);

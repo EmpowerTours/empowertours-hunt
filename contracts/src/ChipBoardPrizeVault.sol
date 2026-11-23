@@ -33,8 +33,13 @@ import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
  *      never be revoked, so neither can be used to freeze winners out of a live season.
  *
  *      Trust model: the owner (admin Safe) and the results signer are trusted to publish the
- *      true leaderboard. Changing the treasury, the signer or the attester takes ROLE_DELAY
- *      (48 h) and is announced on chain first, so a role swap can never land unseen.
+ *      true leaderboard. Appointing a treasury, signer or attester takes ROLE_DELAY (48 h)
+ *      and is announced on chain first, so a role swap can never land unseen. Removing the
+ *      results signer is instant ({revokeResultsSigner}): it only takes power away, and it
+ *      is the answer to a stolen signer key — revoke and veto in one Safe transaction, so the
+ *      key never gets to republish. On KYC seasons the claim window is KYC_GRACE longer, so
+ *      an identity-check outage does not cost winners their prizes; a KYC season does trust
+ *      the attester to verify real winners.
  */
 contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -70,6 +75,8 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_SEASON_LENGTH = 366 days;
     /// @notice Delay between announcing a role change and applying it.
     uint256 public constant ROLE_DELAY = 48 hours;
+    /// @notice Extra claim time on KYC seasons, for winners waiting on the identity check.
+    uint256 public constant KYC_GRACE = 90 days;
     /// @notice Vetoes allowed per season. Without a cap, repeated vetoes could run out the
     ///         abandon timer and send the pool to the treasury instead of the winners.
     uint8 public constant MAX_VETOES = 2;
@@ -98,6 +105,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     event RolesSet(address treasury, address resultsSigner, address attester);
     event RolesProposed(address treasury, address resultsSigner, address attester, uint256 readyAt);
     event RolesCancelled();
+    event ResultsSignerRevoked(address signer);
     event TokenRecovered(address indexed token, address indexed to, uint256 amount);
     event KycRequiredSet(bool required);
 
@@ -219,7 +227,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         if (s.resultsAt == 0) revert NoResults();
         uint256 opens = uint256(s.resultsAt) + DISPUTE_WINDOW;
         if (block.timestamp < opens) revert ClaimsNotOpen();
-        if (block.timestamp > opens + s.claimWindow || s.swept) revert ClaimsClosed();
+        if (block.timestamp > opens + _window(s) || s.swept) revert ClaimsClosed();
         if (claimed[seasonId][account]) revert AlreadyClaimed();
         if (s.kyc && !verified[account]) revert NotVerified();
 
@@ -240,13 +248,17 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         Season storage s = seasons[seasonId];
         if (!s.exists || s.swept) revert NotSweepable();
         bool closed = s.resultsAt != 0
-            && block.timestamp > uint256(s.resultsAt) + DISPUTE_WINDOW + s.claimWindow;
+            && block.timestamp > uint256(s.resultsAt) + DISPUTE_WINDOW + _window(s);
         if (!closed && !_abandoned(s)) revert NotSweepable();
         s.swept = true;
         uint256 left = s.funded - s.claimed;
         totalLocked -= left;
         if (left > 0) token.safeTransfer(treasury, left);
         emit Swept(seasonId, left);
+    }
+
+    function _window(Season storage s) internal view returns (uint256) {
+        return s.kyc ? uint256(s.claimWindow) + KYC_GRACE : s.claimWindow;
     }
 
     /// @dev No final results, and ABANDON_AFTER has passed since the season's end or its
@@ -279,6 +291,19 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         uint64 readyAt = uint64(block.timestamp + ROLE_DELAY);
         pendingRoles = PendingRoles(treasury_, resultsSigner_, attester_, readyAt);
         emit RolesProposed(treasury_, resultsSigner_, attester_, readyAt);
+    }
+
+    /// @notice Remove the results signer at once (a stolen key). Nobody can publish until a
+    ///         new signer is appointed through proposeRoles/applyRoles. Also drops any pending
+    ///         role change that would re-appoint the revoked key.
+    function revokeResultsSigner() external onlyOwner {
+        address old = resultsSigner;
+        resultsSigner = address(0);
+        if (pendingRoles.readyAt != 0 && pendingRoles.resultsSigner == old) {
+            delete pendingRoles;
+            emit RolesCancelled();
+        }
+        emit ResultsSignerRevoked(old);
     }
 
     function cancelRoles() external onlyOwner {
@@ -332,6 +357,6 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
 
     function claimDeadline(uint256 seasonId) external view returns (uint256) {
         Season storage s = seasons[seasonId];
-        return s.resultsAt == 0 ? 0 : uint256(s.resultsAt) + DISPUTE_WINDOW + s.claimWindow;
+        return s.resultsAt == 0 ? 0 : uint256(s.resultsAt) + DISPUTE_WINDOW + _window(s);
     }
 }
