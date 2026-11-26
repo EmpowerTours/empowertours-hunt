@@ -40,6 +40,12 @@ import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
  *      key never gets to republish. On KYC seasons the claim window is KYC_GRACE longer, so
  *      an identity-check outage does not cost winners their prizes; a KYC season does trust
  *      the attester to verify real winners.
+ *
+ *      The veto cap (MAX_VETOES) binds only roots published by the signer still in office: a
+ *      root from a signer that has since been revoked or replaced can always be vetoed inside
+ *      its dispute window, so a stolen key cannot win just because a season's vetoes are
+ *      spent. While no signer is appointed nobody can publish, so the abandon timer does not
+ *      run then, and a newly appointed signer always gets a full ABANDON_AFTER to publish.
  */
 contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -94,6 +100,10 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     mapping(address => bool) public verified;
     /// @notice Sum of every season's funded-but-not-yet-paid-or-swept pool.
     uint256 public totalLocked;
+    /// @notice The signer that published each season's live root (zero when none is live).
+    mapping(uint256 => address) public publisherOf;
+    /// @notice When the current results signer took office; the abandon timer runs from here at the earliest.
+    uint64 public signerSince;
 
     event SeasonCreated(uint256 indexed seasonId, uint64 endsAt, uint64 claimWindow, bool kyc);
     event SeasonFunded(uint256 indexed seasonId, address indexed from, uint256 amount, uint256 funded);
@@ -139,6 +149,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         treasury = treasury_;
         resultsSigner = resultsSigner_;
         attester = attester_;
+        signerSince = uint64(block.timestamp);
         emit RolesSet(treasury_, resultsSigner_, attester_);
     }
 
@@ -198,16 +209,20 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         s.root = root;
         s.total = total;
         s.resultsAt = uint64(block.timestamp);
+        publisherOf[seasonId] = msg.sender;
         emit ResultsPublished(seasonId, root, total, block.timestamp + DISPUTE_WINDOW);
     }
 
     /// @notice Withdraw a wrong root during the dispute window so the signer can republish.
+    ///         The veto cap applies only to a root from the signer still in office; a root from
+    ///         a revoked or replaced signer can always be vetoed (a stolen key).
     function vetoResults(uint256 seasonId) external onlyOwner {
         Season storage s = seasons[seasonId];
         if (s.resultsAt == 0) revert NoResults();
         if (block.timestamp >= s.resultsAt + DISPUTE_WINDOW) revert ResultsFinal();
-        if (s.vetoes >= MAX_VETOES) revert ResultsFinal();
-        s.vetoes++;
+        if (s.vetoes >= MAX_VETOES && publisherOf[seasonId] == resultsSigner) revert ResultsFinal();
+        if (s.vetoes < type(uint8).max) s.vetoes++;
+        delete publisherOf[seasonId];
         s.lastVetoAt = uint64(block.timestamp);
         emit ResultsVetoed(seasonId, s.root);
         s.root = bytes32(0);
@@ -261,12 +276,15 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         return s.kyc ? uint256(s.claimWindow) + KYC_GRACE : s.claimWindow;
     }
 
-    /// @dev No final results, and ABANDON_AFTER has passed since the season's end or its
-    ///      latest veto, whichever is later. A veto therefore always leaves the signer a full
-    ///      ABANDON_AFTER to republish before the pool can go to the treasury.
+    /// @dev No final results, a signer is in office, and ABANDON_AFTER has passed since the
+    ///      latest of: the season's end, its latest veto, and the current signer taking office.
+    ///      A veto or a new signer therefore always leaves a full ABANDON_AFTER to publish
+    ///      before the pool can go to the treasury, and a revoked signer's vacancy never
+    ///      counts against the winners.
     function _abandoned(Season storage s) internal view returns (bool) {
-        if (s.resultsAt != 0) return false;
+        if (s.resultsAt != 0 || resultsSigner == address(0)) return false;
         uint256 from = s.lastVetoAt > s.endsAt ? s.lastVetoAt : s.endsAt;
+        if (signerSince > from) from = signerSince;
         return block.timestamp > from + ABANDON_AFTER;
     }
 
@@ -319,6 +337,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         if (p.attester == address(0) && (attester != address(0) || kycRequired)) revert AttesterRequired();
         delete pendingRoles;
         treasury = p.treasury;
+        if (p.resultsSigner != resultsSigner) signerSince = uint64(block.timestamp);
         resultsSigner = p.resultsSigner;
         attester = p.attester;
         emit RolesSet(p.treasury, p.resultsSigner, p.attester);

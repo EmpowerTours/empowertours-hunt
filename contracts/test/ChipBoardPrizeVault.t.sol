@@ -295,6 +295,104 @@ contract PrizeVaultTest is Test, Tree {
         assertEq(wmon.balanceOf(thief), 0);
     }
 
+    /// Proposes at `at`, applies at `at + 48 h`.
+    function _appoint(address fresh, uint256 at) internal {
+        vm.warp(at);
+        vm.prank(owner);
+        v.proposeRoles(treasury, fresh, attester);
+        vm.warp(at + 48 hours);
+        vm.prank(owner);
+        v.applyRoles();
+    }
+
+    /// cb-003 Medium: once a season's two vetoes were spent, a stolen signer's root was final.
+    function test_StolenSignerRootVetoableAfterVetoesSpent() public {
+        (bytes32 root, bytes32[][4] memory p) = _tree();
+        address thief = makeAddr("thief");
+        vm.warp(T0 + 21 days);
+        for (uint256 i; i < 2; i++) {
+            vm.prank(signer);
+            v.publishResults(S, root, 575 ether);
+            vm.prank(owner);
+            v.vetoResults(S);
+        }
+        vm.prank(signer); // the key is stolen now
+        v.publishResults(S, leaf(S, thief, 1000 ether), 1000 ether);
+        // The cap still binds a root from the signer in office ...
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.ResultsFinal.selector);
+        v.vetoResults(S);
+        // ... but not once that signer is revoked: revoke and veto in one Safe transaction.
+        vm.startPrank(owner);
+        v.revokeResultsSigner();
+        v.vetoResults(S);
+        vm.stopPrank();
+        vm.warp(T0 + 22 days);
+        vm.expectRevert(ChipBoardPrizeVault.NoResults.selector);
+        v.claimFor(S, thief, 1000 ether, new bytes32[](0));
+
+        address fresh = makeAddr("freshSigner");
+        _appoint(fresh, T0 + 22 days); // applied at T0 + 24 days
+        vm.prank(fresh);
+        v.publishResults(S, root, 575 ether);
+        vm.prank(owner); // the new signer's root is under the cap again: final
+        vm.expectRevert(ChipBoardPrizeVault.ResultsFinal.selector);
+        v.vetoResults(S);
+        vm.warp(T0 + 25 days);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+        assertEq(wmon.balanceOf(winners[0]), amts[0]);
+        assertEq(wmon.balanceOf(thief), 0);
+    }
+
+    /// cb-003 Medium: revoking the signer near the abandon deadline let anyone sweep the pool
+    /// to the treasury before a replacement could be appointed (ROLE_DELAY).
+    function test_RevokeNearAbandonDeadlineCannotSweepPool() public {
+        (bytes32 root, bytes32[][4] memory p) = _tree();
+        uint256 deadline = T0 + 21 days + 60 days;
+        vm.warp(deadline - 1 hours);
+        vm.prank(owner);
+        v.revokeResultsSigner();
+        vm.warp(deadline + 1);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.warp(deadline + 30 days); // a long vacancy still never counts
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+
+        address fresh = makeAddr("freshSigner");
+        _appoint(fresh, deadline + 30 days);
+        uint256 since = v.signerSince();
+        assertEq(since, deadline + 30 days + 48 hours);
+        vm.warp(since + 60 days); // the new signer gets a full ABANDON_AFTER
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.prank(fresh);
+        v.publishResults(S, root, 575 ether);
+        vm.warp(since + 61 days);
+        v.claimFor(S, winners[0], amts[0], p[0]);
+        assertEq(wmon.balanceOf(winners[0]), amts[0]);
+    }
+
+    function test_NewSignerWindowStillAbandonsEventually() public {
+        vm.warp(T0 + 21 days + 59 days);
+        vm.prank(owner);
+        v.revokeResultsSigner();
+        _appoint(makeAddr("freshSigner"), T0 + 21 days + 59 days);
+        uint256 since = v.signerSince();
+        vm.warp(since + 60 days);
+        vm.expectRevert(ChipBoardPrizeVault.NotSweepable.selector);
+        v.sweep(S);
+        vm.warp(since + 60 days + 1);
+        v.sweep(S);
+        assertEq(wmon.balanceOf(treasury), 1000 ether);
+    }
+
+    function test_SameSignerReproposedKeepsItsClock() public {
+        uint256 before = v.signerSince();
+        _appoint(signer, T0 + 5 days); // treasury/attester refresh only
+        assertEq(v.signerSince(), before);
+    }
+
     function test_RevokeDropsPendingReappointment() public {
         vm.startPrank(owner);
         v.proposeRoles(treasury, signer, attester);
