@@ -194,6 +194,58 @@ contract PrizeVaultTest is Test, Tree {
         v.applyRoles();
     }
 
+    /// cb-004c: a role change not applied within ROLE_APPLY_WINDOW of becoming ready lapses.
+    function test_StaleRoleChangeExpires() public {
+        uint256 t0 = 1_900_000_000; // explicit: via_ir re-reads block.timestamp after vm.warp
+        vm.warp(t0);
+        vm.prank(owner);
+        v.proposeRoles(owner, owner, attester);
+        vm.warp(t0 + 48 hours + 72 hours + 1);
+        vm.prank(owner);
+        vm.expectRevert(ChipBoardPrizeVault.RolesExpired.selector);
+        v.applyRoles();
+        assertEq(v.resultsSigner(), signer);
+        // Re-announcing starts a fresh notice period.
+        vm.prank(owner);
+        v.proposeRoles(owner, owner, attester);
+        vm.warp(t0 + 48 hours + 72 hours + 1 + 48 hours);
+        vm.prank(owner);
+        v.applyRoles();
+        assertEq(v.resultsSigner(), owner);
+    }
+
+    function test_RoleChangeAppliesAtEndOfWindow() public {
+        uint256 t0 = 1_900_000_000; // explicit: via_ir re-reads block.timestamp after vm.warp
+        vm.warp(t0);
+        vm.prank(owner);
+        v.proposeRoles(owner, owner, attester);
+        vm.warp(t0 + 48 hours + 72 hours);
+        vm.prank(owner);
+        v.applyRoles();
+        assertEq(v.resultsSigner(), owner);
+    }
+
+    /// cb-004c: a new owner cannot apply a role change the previous owner announced.
+    function test_OwnershipTransferDropsPendingRoles() public {
+        address next = makeAddr("nextOwner");
+        uint256 t0 = 1_900_000_000; // explicit: via_ir re-reads block.timestamp after vm.warp
+        vm.warp(t0);
+        vm.startPrank(owner);
+        v.proposeRoles(next, next, attester);
+        v.transferOwnership(next);
+        vm.stopPrank();
+        (,,, uint64 readyAt) = v.pendingRoles();
+        assertGt(readyAt, 0, "still pending until the transfer is accepted");
+        vm.prank(next);
+        v.acceptOwnership();
+        (,,, readyAt) = v.pendingRoles();
+        assertEq(readyAt, 0);
+        vm.warp(t0 + 48 hours);
+        vm.prank(next);
+        vm.expectRevert(ChipBoardPrizeVault.NothingPending.selector);
+        v.applyRoles();
+    }
+
     function test_CancelledRoleChangeNeverApplies() public {
         vm.startPrank(owner);
         v.proposeRoles(owner, owner, attester);

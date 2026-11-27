@@ -81,6 +81,11 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_SEASON_LENGTH = 366 days;
     /// @notice Delay between announcing a role change and applying it.
     uint256 public constant ROLE_DELAY = 48 hours;
+    /// @notice A role change must be applied within this long after it becomes ready, or it
+    ///         lapses and has to be announced again. Without it, a proposal announced months
+    ///         earlier could be applied at a moment of the owner's choosing, with no fresh
+    ///         notice (Ultrafuzz cb-004c).
+    uint256 public constant ROLE_APPLY_WINDOW = 72 hours;
     /// @notice Extra claim time on KYC seasons, for winners waiting on the identity check.
     uint256 public constant KYC_GRACE = 90 days;
     /// @notice Vetoes allowed per season. Without a cap, repeated vetoes could run out the
@@ -131,6 +136,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
     error OverClaimed(uint256 claimed, uint256 total);
     error NotReady();
     error NothingPending();
+    error RolesExpired();
     error AttesterRequired();
     error ClaimsNotOpen();
     error ClaimsClosed();
@@ -334,6 +340,7 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         PendingRoles memory p = pendingRoles;
         if (p.readyAt == 0) revert NothingPending();
         if (block.timestamp < p.readyAt) revert NotReady();
+        if (block.timestamp > uint256(p.readyAt) + ROLE_APPLY_WINDOW) revert RolesExpired();
         if (p.attester == address(0) && (attester != address(0) || kycRequired)) revert AttesterRequired();
         delete pendingRoles;
         treasury = p.treasury;
@@ -361,6 +368,16 @@ contract ChipBoardPrizeVault is Ownable2Step, ReentrancyGuard {
         IERC20(token_).safeTransfer(to, amount);
         if (token.balanceOf(address(this)) < totalLocked) revert WouldTakeLockedFunds();
         emit TokenRecovered(token_, to, amount);
+    }
+
+    /// @dev A new owner starts with no role change pending: one announced by the previous
+    ///      owner must not be applied by the next without fresh notice.
+    function _transferOwnership(address newOwner) internal override {
+        if (pendingRoles.readyAt != 0) {
+            delete pendingRoles;
+            emit RolesCancelled();
+        }
+        super._transferOwnership(newOwner);
     }
 
     function renounceOwnership() public view override onlyOwner {
