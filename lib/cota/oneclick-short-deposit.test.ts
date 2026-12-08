@@ -17,6 +17,7 @@ const plan = (over: Partial<Plan> = {}): Plan => ({
   savingsBps: 0n,
   tradeAusd6: 17_078_927n,
   chosenTooSmall: false,
+  addLossReserve6: 0n,
   orderNotional6: (17_078_927n * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n,
   ...over,
 });

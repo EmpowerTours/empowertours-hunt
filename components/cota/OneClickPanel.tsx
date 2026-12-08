@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  addLoss6For,
   opensAgainst,
   type PositionView,
 } from "@/lib/cota/venue/position-view";
@@ -89,6 +90,8 @@ const T = {
     checking: "Revisando tus saldos…",
     loadFailed: "No pudimos leer tus saldos",
     noPrice: "No se pudo leer el precio de MON ahora mismo.",
+    noPosPrice:
+      "No pudimos valorar tu posición abierta, así que no sabemos cuánto efectivo pide sumar a ella. Intenta de nuevo en un momento.",
     noRouteQuote:
       "No pudimos obtener un precio del cambio (Uniswap o la caja de Cota) ahora mismo. No cambiamos MON sin un precio real. Intenta de nuevo en un momento.",
     swapExpect: "Recibirás ≈ {expected} AUSD por {mon} MON en {route}.",
@@ -167,6 +170,17 @@ const T = {
     tooSmallTitle: "Tu correa permite menos de lo mínimo",
     tooSmallBody:
       "El mercado no llena órdenes menores a 3 USD. Sube el tope de tamaño de tu correa en los ajustes avanzados y vuelve aquí.",
+    addLossTitle: "Sumar a esta posición necesita más efectivo primero",
+    addLossBody:
+      "Tu posición abierta va perdiendo {loss} USD. Perpl obliga a cubrir esa pérdida con tu saldo libre antes de aceptar cualquier suma. Tienes {free} USD libres, así que caben {room} USD, y Perpl no llena menos de 3 USD.",
+    addLossOptions: "Lo que puedes hacer:",
+    addLossMore:
+      "Poner más MON: elige un porcentaje mayor arriba. Te faltan unos {more} USD en Perpl, y Perpl solo acepta depósitos de 10 USD o más.",
+    addLossClose:
+      "Cerrar o reducir la posición en Operar: eso libera el efectivo.",
+    addLossSmaller:
+      "Una cantidad menor no ayuda: el problema es el espacio libre, no el tamaño que pides.",
+    addLossNothing: "No se cambió ni se envió nada.",
   },
   en: {
     title: "Put my MON to work",
@@ -175,6 +189,8 @@ const T = {
     checking: "Checking your balances…",
     loadFailed: "We could not read your balances",
     noPrice: "Could not read the MON price just now.",
+    noPosPrice:
+      "Could not price your open position, so we do not know how much cash adding to it needs. Try again in a moment.",
     noRouteQuote:
       "Could not get a swap price (Uniswap or Cota's desk) just now. We will not swap MON without a real price. Try again in a moment.",
     swapExpect: "You will get ≈ {expected} AUSD for {mon} MON on {route}.",
@@ -250,6 +266,17 @@ const T = {
     tooSmallTitle: "Your leash allows less than the minimum",
     tooSmallBody:
       "The market will not fill an order under $3. Raise your leash's size ceiling in advanced settings and come back.",
+    addLossTitle: "Adding to this position needs more cash first",
+    addLossBody:
+      "Your open position is down ${loss}. Perpl makes an add cover that loss out of your free balance before it accepts anything new. You have ${free} free, so there is room for ${room}, and Perpl will not fill less than $3.",
+    addLossOptions: "What you can do:",
+    addLossMore:
+      "Put in more MON: pick a bigger share above. You are about ${more} short at Perpl, and Perpl only takes deposits of $10 or more.",
+    addLossClose:
+      "Close or shrink the position in Trade, which frees the cash.",
+    addLossSmaller:
+      "A smaller amount does not help: the problem is the free room, not the size you ask for.",
+    addLossNothing: "Nothing was swapped or sent.",
   },
 } as const;
 
@@ -334,7 +361,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
   const latest = useRef(createLatest());
   // A swap that landed whose deposit did not. See pending-deposit.ts.
   const [pending, setPending] = useState<PendingDeposit | null>(null);
-  const settingsKey = planKeyFor(pct, savingsPct);
+  const settingsKey = planKeyFor(pct, savingsPct, side);
   // Also stale while the slider is mid-drag: its number is not the plan's yet.
   const stale =
     planFor !== settingsKey || (draftPct !== null && draftPct !== savingsPct);
@@ -346,7 +373,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     // The newest load wins. A slower one still in flight when the settings
     // change must not land afterwards and put an old plan back.
     const token = latest.current.next();
-    const forKey = planKeyFor(pct, savingsPct);
+    const forKey = planKeyFor(pct, savingsPct, side);
     try {
       const pub = publicClient();
       // READ-ONLY, so no passkey ceremony. The address is already in the
@@ -389,6 +416,30 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         // left the panel on "checking your balances" for as long as the page
         // stayed open, which is indistinguishable from the app being broken.
         if (latest.current.isCurrent(token)) setFailed(t.noPrice);
+        return;
+      }
+
+      // What an add to the open position must collateralize. Without it the
+      // order was sized from free balance alone and a long $19.24 down was
+      // offered "Invest $19.72" against $20.23 free, which the trade route then
+      // refused after the leash was signed. null = cannot be priced; the route
+      // refuses that too, so the panel says so rather than offer a button.
+      const openPositions: PositionView[] =
+        accountRes?.account?.positions ?? [];
+      const addLoss6 = addLoss6For(openPositions, ONE_CLICK.market, side, {
+        markUsd:
+          typeof quoteRes?.markUsd === "number" ? quoteRes.markUsd : null,
+        askUsd: monUsd,
+      });
+      if (addLoss6 === null) {
+        if (latest.current.isCurrent(token)) {
+          // Drop the old plan too: a same-settings reload would otherwise leave
+          // it pressable, running its swap and deposit before the route refuses.
+          setPlan(null);
+          setPlanFor(null);
+          setPositions([]);
+          setFailed(t.noPosPrice);
+        }
         return;
       }
 
@@ -457,6 +508,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         // route's own quote; the perp price above only seeds it.
         slippageBps: SWAP_SIZING_BPS,
         savingsBps: savingsBpsFromPct(savingsPct),
+        addLoss6,
       };
       const routed = usable
         ? {
@@ -469,6 +521,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       // Everything the screen shows is applied together, and only if no newer
       // load has started since this one did.
       if (!latest.current.isCurrent(token)) return;
+      setFailed(null);
       setLiveDigest(live?.digest ?? null);
       setBalances(b);
       setPositions(accountRes?.account?.positions ?? []);
@@ -480,7 +533,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       if (latest.current.isCurrent(token))
         setFailed(String((err as { message?: string })?.message ?? err));
     }
-  }, [auth.status, auth.walletAddress, pct, savingsPct]);
+  }, [auth.status, auth.walletAddress, pct, savingsPct, side, t.noPosPrice]);
 
   useEffect(() => {
     // Deferred a tick so load()'s setState calls run outside the effect body
@@ -573,6 +626,87 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     );
   }
 
+  const pctControl = (
+    <div>
+      <p className="text-ink-dim text-xs tracking-wide uppercase">
+        {t.howMuch}
+      </p>
+      <div className="mt-1.5 grid grid-cols-4 gap-2">
+        {([5, 30, 80, 100] as const).map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => setPct(pct === n ? null : n)}
+            className={`min-h-11 rounded-xl border-2 font-mono text-sm ${
+              pct === n
+                ? "border-phosphor text-phosphor"
+                : "border-hull-line text-ink-dim"
+            }`}
+          >
+            {n === 100 ? t.all : `${n}%`}
+          </button>
+        ))}
+      </div>
+      <p className="text-ink-faint mt-1 text-[11px]">
+        {pct === null
+          ? t.pctNone
+          : t.pctOf.replace(
+              "{mon}",
+              monLabel((balances.walletMonWei * BigInt(pct)) / 100n),
+            )}
+      </p>
+    </div>
+  );
+
+  const sideControl = (
+    <div>
+      <p className="text-ink-dim text-xs tracking-wide uppercase">
+        {t.whichWay}
+      </p>
+      <div className="mt-1.5 grid grid-cols-2 gap-2">
+        {(["long", "short"] as const).map((sd) => (
+          <button
+            key={sd}
+            type="button"
+            onClick={() => setSide(sd)}
+            className={`min-h-12 rounded-xl border-2 px-2 text-sm font-semibold ${
+              side === sd
+                ? "border-phosphor text-phosphor"
+                : "border-hull-line text-ink-dim"
+            }`}
+          >
+            {sd === "long" ? t.dirUp : t.dirDown}
+            <span className="mt-0.5 block text-[11px] font-normal opacity-70">
+              {sd === "long" ? t.dirUpSub : t.dirDownSub}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const pendingNote = pending && (
+    <Note tone="warn" title={t.pendingTitle}>
+      <span className="block">
+        {t.pendingBody.replace(
+          "{perpl}",
+          ausdLabel(BigInt(pending.perplAusd6)),
+        )}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (savingsAddress) clearPending(savingsAddress);
+          void load();
+        }}
+        className="text-ink-faint mt-2 text-[11px] underline"
+      >
+        {t.pendingForget}
+      </button>
+    </Note>
+  );
+
   if (!plan.ok && plan.reason === "not_enrolled") {
     return (
       <Panel className="space-y-3" noTranslate>
@@ -603,6 +737,40 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         >
           {t.retry}
         </Button>
+      </Panel>
+    );
+  }
+
+  // The open position is down and the free cash does not cover it plus the
+  // smallest order Perpl fills. Said BEFORE any step, with the controls that can
+  // change it, instead of a button that fails after the leash is signed.
+  if (!plan.ok && plan.reason === "add_loss" && plan.addLoss) {
+    const a = plan.addLoss;
+    const more = a.needFree6 > a.free6 ? a.needFree6 - a.free6 : 0n;
+    return (
+      <Panel className="space-y-3" noTranslate>
+        <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
+        {pendingNote}
+        {!pending && pctControl}
+        {sideControl}
+        <Note tone="warn" title={t.addLossTitle}>
+          <span className="block">
+            {t.addLossBody
+              .replace("{loss}", ausdLabel(a.loss6))
+              .replace("{free}", ausdLabel(a.free6))
+              .replace("{room}", ausdLabel(a.maxAdd6))}
+          </span>
+          <span className="mt-2 block font-semibold">{t.addLossOptions}</span>
+          <span className="block">
+            - {t.addLossMore.replace("{more}", ausdLabel(more))}
+          </span>
+          <span className="block">- {t.addLossClose}</span>
+          <span className="block">- {t.addLossSmaller}</span>
+          <span className="mt-1 block">{t.addLossNothing}</span>
+        </Note>
+        <a href="/cota/trade" className="block font-semibold underline">
+          {lang === "es" ? "Ir a operar →" : "Go to trade →"}
+        </a>
       </Panel>
     );
   }
@@ -708,91 +876,18 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
 
       {/* A swap that landed whose deposit did not. The press below finishes THAT
           deposit and swaps nothing. */}
-      {pending && (
-        <Note tone="warn" title={t.pendingTitle}>
-          <span className="block">
-            {t.pendingBody.replace(
-              "{perpl}",
-              ausdLabel(BigInt(pending.perplAusd6)),
-            )}
-          </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (savingsAddress) clearPending(savingsAddress);
-              void load();
-            }}
-            className="text-ink-faint mt-2 text-[11px] underline"
-          >
-            {t.pendingForget}
-          </button>
-        </Note>
-      )}
+      {pendingNote}
 
       {/* HOW MUCH, and WHICH WAY. Both were decided for the hunter before: the
           amount by whatever the venue's floor happened to be, and the direction
           by a constant that only ever said long. Neither is a choice this code
           is in a position to make — one is their money and the other is their
           opinion about the price. */}
-      {!pending && (
-        <div>
-          <p className="text-ink-dim text-xs tracking-wide uppercase">
-            {t.howMuch}
-          </p>
-          <div className="mt-1.5 grid grid-cols-4 gap-2">
-            {([5, 30, 80, 100] as const).map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setPct(pct === n ? null : n)}
-                className={`min-h-11 rounded-xl border-2 font-mono text-sm ${
-                  pct === n
-                    ? "border-phosphor text-phosphor"
-                    : "border-hull-line text-ink-dim"
-                }`}
-              >
-                {n === 100 ? t.all : `${n}%`}
-              </button>
-            ))}
-          </div>
-          <p className="text-ink-faint mt-1 text-[11px]">
-            {pct === null
-              ? t.pctNone
-              : t.pctOf.replace(
-                  "{mon}",
-                  monLabel((balances.walletMonWei * BigInt(pct)) / 100n),
-                )}
-          </p>
-        </div>
-      )}
+      {!pending && pctControl}
 
       {showSavings && savingsControl(!swapQuote)}
 
-      <div>
-        <p className="text-ink-dim text-xs tracking-wide uppercase">
-          {t.whichWay}
-        </p>
-        <div className="mt-1.5 grid grid-cols-2 gap-2">
-          {(["long", "short"] as const).map((sd) => (
-            <button
-              key={sd}
-              type="button"
-              onClick={() => setSide(sd)}
-              className={`min-h-12 rounded-xl border-2 px-2 text-sm font-semibold ${
-                side === sd
-                  ? "border-phosphor text-phosphor"
-                  : "border-hull-line text-ink-dim"
-              }`}
-            >
-              {sd === "long" ? t.dirUp : t.dirDown}
-              <span className="mt-0.5 block text-[11px] font-normal opacity-70">
-                {sd === "long" ? t.dirUpSub : t.dirDownSub}
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
+      {sideControl}
 
       {/* What the press will do, BEFORE it is pressed. Three of these four
           steps move money and none can be undone, so the sequence is spelled

@@ -67,6 +67,12 @@ export function grossForDeposit(deposit6: bigint, savingsBps: bigint): bigint {
  * What a loaded plan was built for. The plan is only good for the settings it
  * was built with: a press must never run a plan made for a previous slider value.
  */
-export function planKeyFor(pct: number | null, savingsPct: number): string {
-  return `${pct ?? "min"}|${clampSavingsPct(savingsPct)}`;
+export function planKeyFor(
+  pct: number | null,
+  savingsPct: number,
+  side: "long" | "short" = "long",
+): string {
+  // The side is part of the key: an add to a losing long is sized differently
+  // from a short, so a plan made for one must not run for the other.
+  return `${pct ?? "min"}|${clampSavingsPct(savingsPct)}|${side}`;
 }
