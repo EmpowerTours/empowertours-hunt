@@ -25,6 +25,7 @@ import {
   type Conditions,
   type OneClick,
 } from "./oneclick";
+import { splitAusd } from "./savings";
 
 /** Slippage on the swap's own minimum, in bps of the route's quote. */
 export const SWAP_SLIPPAGE_BPS = 100;
@@ -49,6 +50,13 @@ export interface SwapQuote {
   expectedAusd6: bigint;
   /** The least the swap will accept, 6dp: the quote less SWAP_SLIPPAGE_BPS. */
   minAusd6: bigint;
+  /** Share of the swap's AUSD kept in the wallet, bps. */
+  savingsBps: bigint;
+  /** The expected quote, split: what stays in the wallet and what goes to Perpl. */
+  savingsAusd6: bigint;
+  perplAusd6: bigint;
+  /** The same split at the minimum: the Perpl part is at least this. */
+  minPerplAusd6: bigint;
 }
 
 export interface RoutedPlan {
@@ -113,10 +121,11 @@ export async function planWithRouteQuote(
 
     if (!plan.ok) return { plan, swap: null };
     const min = minAfterSlippage(q.ausdOut);
-    const fromWallet =
-      b.walletAusd6 >= plan.depositAusd6 ? plan.depositAusd6 : b.walletAusd6;
-    // The deposit must be covered even at the minimum the swap will accept.
-    if (min < plan.depositAusd6 - fromWallet) continue;
+    // The Perpl part must be covered even at the minimum the swap will accept,
+    // after the savings cut. The wallet's own AUSD never counts toward it.
+    const atMin = splitAusd(min, plan.savingsBps);
+    if (atMin.deposit6 < plan.depositAusd6) continue;
+    const expected = splitAusd(q.ausdOut, plan.savingsBps);
     return {
       plan,
       swap: {
@@ -124,6 +133,10 @@ export async function planWithRouteQuote(
         monWei,
         expectedAusd6: q.ausdOut,
         minAusd6: min,
+        savingsBps: plan.savingsBps,
+        savingsAusd6: expected.savings6,
+        perplAusd6: expected.deposit6,
+        minPerplAusd6: atMin.deposit6,
       },
     };
   }

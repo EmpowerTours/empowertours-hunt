@@ -38,6 +38,14 @@ import {
   type SwapQuote,
 } from "@/lib/cota/route-plan";
 import { refusalText } from "@/lib/cota/denial-text";
+import {
+  MAX_SAVINGS_PCT,
+  clampSavingsPct,
+  reviveSavingsPct,
+  savingsBpsFromPct,
+  savingsKey,
+} from "@/lib/cota/savings";
+import { usePersistentJson } from "@/components/hooks/usePersistentJson";
 
 // ---------------------------------------------------------------------------
 // The one control on the Cota hub.
@@ -78,6 +86,14 @@ const T = {
       "Mínimo tras el 1% de deslizamiento: {min} AUSD. Si el precio baja de eso, el cambio no se hace.",
     routeV4: "Uniswap",
     routeDesk: "la caja de Cota",
+    savingsTitle: "Ahorro",
+    savingsHelp:
+      "De cada cambio, {pct}% del AUSD se queda en tu cartera como ahorro. El resto va a Perpl. El AUSD que ya tienes nunca se toca.",
+    savingsNone:
+      "Sin ahorro: todo el AUSD del cambio va a Perpl. El AUSD que ya tienes nunca se toca.",
+    savingsApplies: "El ahorro se aplica cuando esta pulsación cambia MON.",
+    savingsSplit: "≈ {savings} AUSD al ahorro, ≈ {perpl} AUSD a Perpl.",
+    savingsSplitMin: "Con el precio mínimo: al menos {perpl} AUSD a Perpl.",
     retry: "Reintentar",
     short: "Te falta para empezar",
     shortNote:
@@ -89,7 +105,8 @@ const T = {
     willDo: "Al presionar:",
     stepSwap:
       "cambiar MON por AUSD donde pague más (Uniswap o la caja de Cota)",
-    stepDeposit: "depositar el AUSD en Perpl",
+    stepDeposit:
+      "depositar en Perpl el AUSD que no es ahorro (tu ahorro se queda en tu cartera)",
     stepLeash: "firmar tu correa (tú decides los límites)",
     stepTrade: "abrir la operación",
     working: "Trabajando…",
@@ -145,6 +162,14 @@ const T = {
       "Minimum after 1% slippage: {min} AUSD. If the price falls below that, the swap does not run.",
     routeV4: "Uniswap",
     routeDesk: "Cota's desk",
+    savingsTitle: "Savings",
+    savingsHelp:
+      "From each swap, {pct}% of the AUSD stays in your wallet as savings. The rest goes to Perpl. AUSD you already hold is never touched.",
+    savingsNone:
+      "No savings: all the AUSD from the swap goes to Perpl. AUSD you already hold is never touched.",
+    savingsApplies: "Savings apply when this press swaps MON.",
+    savingsSplit: "≈ {savings} AUSD to savings, ≈ {perpl} AUSD to Perpl.",
+    savingsSplitMin: "At the minimum price: at least {perpl} AUSD to Perpl.",
     retry: "Try again",
     short: "Not enough yet",
     shortNote:
@@ -155,7 +180,8 @@ const T = {
     ready: "Invest",
     willDo: "One press will:",
     stepSwap: "swap MON for AUSD wherever pays more (Uniswap or Cota's desk)",
-    stepDeposit: "deposit the AUSD at Perpl",
+    stepDeposit:
+      "deposit the AUSD that is not savings at Perpl (your savings stay in your wallet)",
     stepLeash: "sign your leash (you set the limits)",
     stepTrade: "open the trade",
     working: "Working…",
@@ -261,6 +287,18 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
   /** Share of wallet MON to deploy. null = only what the venue's floor needs. */
   const [pct, setPct] = useState<number | null>(null);
   const [side, setSide] = useState<"long" | "short">("long");
+  // Share of each swap's AUSD kept in the wallet as savings. Stored per wallet
+  // in this browser; 10% until the hunter changes it. A slider drag only
+  // changes the draft, and the setting is committed on release, so one drag is
+  // one re-quote and not one per pixel.
+  const savingsAddress =
+    auth.status === "signed-in" ? (auth.walletAddress ?? null) : null;
+  const [savedPct, setSavedPct] = usePersistentJson(
+    savingsKey(savingsAddress),
+    reviveSavingsPct,
+  );
+  const [draftPct, setDraftPct] = useState<number | null>(null);
+  const savingsPct = savedPct;
 
   const load = useCallback(async () => {
     if (auth.status !== "signed-in") return;
@@ -373,6 +411,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
           // Overridden by planWithRouteQuote, which sizes the swap from the
           // route's own quote; the perp price above only seeds it.
           slippageBps: SWAP_SIZING_BPS,
+          savingsBps: savingsBpsFromPct(savingsPct),
         },
         (m) => quoteExecutableRoutes(address, m),
       );
@@ -381,7 +420,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     } catch (err) {
       setFailed(String((err as { message?: string })?.message ?? err));
     }
-  }, [auth.status, auth.walletAddress, pct]);
+  }, [auth.status, auth.walletAddress, pct, savingsPct]);
 
   useEffect(() => {
     // Deferred a tick so load()'s setState calls run outside the effect body
@@ -582,6 +621,50 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         </p>
       </div>
 
+      {/* SAVINGS. A share of the AUSD each swap delivers stays in the wallet.
+          The AUSD already there is never deposited, so this only ever grows. */}
+      <div>
+        <div className="flex items-baseline justify-between">
+          <p className="text-ink-dim text-xs tracking-wide uppercase">
+            {t.savingsTitle}
+          </p>
+          <span className="text-ink font-mono text-sm" translate="no">
+            {draftPct ?? savingsPct}%
+          </span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={MAX_SAVINGS_PCT}
+          step={1}
+          value={draftPct ?? savingsPct}
+          aria-label={t.savingsTitle}
+          disabled={busy}
+          onChange={(e) => setDraftPct(clampSavingsPct(Number(e.target.value)))}
+          onPointerUp={(e) => {
+            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
+            setDraftPct(null);
+          }}
+          onKeyUp={(e) => {
+            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
+            setDraftPct(null);
+          }}
+          onBlur={(e) => {
+            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
+            setDraftPct(null);
+          }}
+          className="accent-phosphor mt-1.5 w-full"
+        />
+        <p className="text-ink-faint mt-1 text-[11px]">
+          {savingsPct === 0
+            ? t.savingsNone
+            : t.savingsHelp.replace("{pct}", String(savingsPct))}
+        </p>
+        {!swapQuote && (
+          <p className="text-ink-faint text-[11px]">{t.savingsApplies}</p>
+        )}
+      </div>
+
       <div>
         <p className="text-ink-dim text-xs tracking-wide uppercase">
           {t.whichWay}
@@ -637,6 +720,19 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
             </p>
             <p className="text-ink-faint">
               {t.swapMin.replace("{min}", ausdLabel(swapQuote.minAusd6))}
+            </p>
+            {/* The split, before the press: what stays in the wallet and what
+                goes to Perpl. The wallet's existing AUSD is in neither. */}
+            <p className="text-ink">
+              {t.savingsSplit
+                .replace("{savings}", ausdLabel(swapQuote.savingsAusd6))
+                .replace("{perpl}", ausdLabel(swapQuote.perplAusd6))}
+            </p>
+            <p className="text-ink-faint">
+              {t.savingsSplitMin.replace(
+                "{perpl}",
+                ausdLabel(swapQuote.minPerplAusd6),
+              )}
             </p>
           </div>
         )}

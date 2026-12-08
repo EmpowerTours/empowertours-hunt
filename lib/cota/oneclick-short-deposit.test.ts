@@ -13,6 +13,8 @@ const plan = (over: Partial<Plan> = {}): Plan => ({
   steps: ["deposit", "leash", "trade"],
   swapMonWei: 0n,
   depositAusd6: 12_078_927n,
+  buyAusd6: 12_078_927n,
+  savingsBps: 0n,
   tradeAusd6: 17_078_927n,
   chosenTooSmall: false,
   orderNotional6: (17_078_927n * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n,
@@ -51,7 +53,8 @@ describe("orderNotionalAfterDeposit", () => {
 });
 
 // The trade step, with the deposit and network stubbed.
-vi.mock("./deposit", () => ({
+vi.mock("./deposit", async (orig) => ({
+  ...(await orig<typeof import("./deposit")>()),
   fundPerpl: vi.fn(),
 }));
 vi.mock("./ausd-route", () => ({ swapMonToAusd: vi.fn() }));
@@ -116,7 +119,11 @@ describe("one-click trade after a short deposit", () => {
   it("sends the shrunken size", async () => {
     stubFetch();
     deposited(11_519_903n);
-    const carry: Carry = { digest: "d", wentThroughOrderBook: null };
+    const carry: Carry = {
+      digest: "d",
+      wentThroughOrderBook: null,
+      receivedAusd6: 11_519_903n,
+    };
     const r = runners(plan(), carry);
     await r.deposit();
     expect(carry.depositedAusd6).toBe(11_519_903n);
@@ -129,7 +136,11 @@ describe("one-click trade after a short deposit", () => {
   it("sends the plan's size when the deposit was whole", async () => {
     stubFetch();
     deposited(12_078_927n);
-    const carry: Carry = { digest: "d", wentThroughOrderBook: null };
+    const carry: Carry = {
+      digest: "d",
+      wentThroughOrderBook: null,
+      receivedAusd6: 12_078_927n,
+    };
     const r = runners(plan(), carry);
     await r.deposit();
     await r.trade();
@@ -146,7 +157,11 @@ describe("one-click trade after a short deposit", () => {
   it("does not send an order that shrank under the venue minimum", async () => {
     stubFetch();
     deposited(11_519_903n);
-    const carry: Carry = { digest: "d", wentThroughOrderBook: null };
+    const carry: Carry = {
+      digest: "d",
+      wentThroughOrderBook: null,
+      receivedAusd6: 11_519_903n,
+    };
     const r = runners(plan(), carry, 100_000_000n);
     await r.deposit();
     await expect(r.trade()).rejects.toThrow(/under Perpl's minimum/);

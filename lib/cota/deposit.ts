@@ -234,7 +234,7 @@ export class DepositNotSent extends Error {
   readonly nothingSent = true;
   constructor(
     message: string,
-    readonly code: "no_ausd" | "below_min_for_new_account",
+    readonly code: "no_ausd" | "below_min_for_new_account" | "unmeasured",
   ) {
     super(message);
     this.name = "DepositNotSent";
@@ -321,7 +321,7 @@ export async function fundPerpl(
     // Perpl will not open an account under its minimum. Say so before paying
     // for an approval that cannot lead anywhere.
     throw new DepositNotSent(
-      `Opening a Perpl account takes at least 10 AUSD; the wallet holds ${formatAusd(balance)}.`,
+      `Opening a Perpl account takes at least 10 AUSD; this deposit is ${formatAusd(amount)}.`,
       "below_min_for_new_account",
     );
   }
@@ -380,6 +380,10 @@ function formatAusd(a6: bigint): string {
 export function explainDepositError(err: unknown, lang: "es" | "en"): string {
   const es = lang === "es";
   if (err instanceof DepositNotSent) {
+    if (err.code === "unmeasured")
+      return es
+        ? "No pudimos confirmar cuánto AUSD dio el cambio, así que no se depositó nada. Tu AUSD sigue en tu cartera."
+        : "We couldn't confirm how much AUSD the swap delivered, so nothing was deposited. Your AUSD is still in your wallet.";
     if (err.code === "no_ausd")
       return es
         ? "No tienes AUSD en tu cartera. Cambia MON a AUSD primero."
