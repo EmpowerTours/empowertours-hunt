@@ -38,7 +38,6 @@ import {
   planWithRouteQuote,
   type SwapQuote,
 } from "@/lib/cota/route-plan";
-import { refusalText } from "@/lib/cota/denial-text";
 import {
   MAX_SAVINGS_PCT,
   clampSavingsPct,
@@ -56,6 +55,12 @@ import {
   type PendingDeposit,
 } from "@/lib/cota/pending-deposit";
 import { planDepositRecovery } from "@/lib/cota/recovery";
+import { addNote, buildCards, type AddNote } from "@/lib/cota/position-card";
+import {
+  readChainPosition,
+  type ChainPosition,
+} from "@/lib/cota/venue/position-chain";
+import { executableMarket } from "@/lib/cota/order";
 import { savingsControlVisible } from "@/lib/cota/screen";
 
 // ---------------------------------------------------------------------------
@@ -170,9 +175,36 @@ const T = {
     tooSmallTitle: "Tu correa permite menos de lo mínimo",
     tooSmallBody:
       "El mercado no llena órdenes menores a 3 USD. Sube el tope de tamaño de tu correa en los ajustes avanzados y vuelve aquí.",
+    posTitle: "Ya tienes una posición abierta en Perpl",
+    posLong: "Largo",
+    posShort: "Corto",
+    posEntryNow: "Entrada {entry} · ahora {now}",
+    posPnl: "Ganancia/pérdida",
+    posMoney: "Colateral {c} · valor neto {e}",
+    posNoLiq:
+      "Precio de liquidación: ninguno. Tu valor neto es mayor que todo lo que vale la posición, así que ni un precio de $0 la liquidaría.",
+    posLiqUnknown:
+      "Precio de liquidación: no se muestra. Las reglas de margen de Perpl no son lo bastante claras para estimarlo aquí.",
+    posFree: "Libre en Perpl: {free}",
+    posManage: "Administrar esta posición en Operar →",
+    posRaw: "{market} {side} {size} (los detalles están en Operar)",
+    sideLong: "posición larga",
+    sideShort: "posición corta",
+    wordLong: "largo",
+    wordShort: "corto",
+    noteAdds:
+      "Una nueva operación en {market} de este lado se suma a esta posición.",
+    noteUp:
+      "Tu {side} va ganando {gain}. Una operación nueva en {market} se suma a ella.",
+    noteRoom:
+      "Tu {side} va perdiendo {loss}. Perpl obliga a cubrir eso primero con cualquier operación nueva en {market}, así que esta pulsación puede sumar unos {add}.",
+    noteBlocked:
+      "Tu {side} va perdiendo {loss}. Perpl obliga a cubrir eso primero con cualquier operación nueva en {market}, así que una operación nueva no cabe hasta que agregues unos {need} más o cierres o reduzcas esta posición.",
+    noteOpposite:
+      "Elegiste {chosen}, lo contrario de tu {held}. En Perpl eso la reduce o la cierra (una orden mayor la voltea); no abre una operación nueva. Esta app no la envía desde aquí: cierra o reduce la {held} en Operar primero.",
     addLossTitle: "Sumar a esta posición necesita más efectivo primero",
     addLossBody:
-      "Tu posición abierta va perdiendo {loss} USD. Perpl obliga a cubrir esa pérdida con tu saldo libre antes de aceptar cualquier suma. Tienes {free} USD libres, así que caben {room} USD, y Perpl no llena menos de 3 USD.",
+      "Tienes {free} USD libres, así que caben {room} USD, y Perpl no llena menos de 3 USD.",
     addLossOptions: "Lo que puedes hacer:",
     addLossMore:
       "Poner más MON: elige un porcentaje mayor arriba. Te faltan unos {more} USD en Perpl, y Perpl solo acepta depósitos de 10 USD o más.",
@@ -266,9 +298,34 @@ const T = {
     tooSmallTitle: "Your leash allows less than the minimum",
     tooSmallBody:
       "The market will not fill an order under $3. Raise your leash's size ceiling in advanced settings and come back.",
+    posTitle: "You already have a position open at Perpl",
+    posLong: "Long",
+    posShort: "Short",
+    posEntryNow: "Entry {entry} · now {now}",
+    posPnl: "Profit/loss",
+    posMoney: "Collateral {c} · equity {e}",
+    posNoLiq:
+      "Liquidation price: none. Your equity is more than the whole position is worth, so even a price of $0 would not liquidate it.",
+    posLiqUnknown:
+      "Liquidation price: not shown. Perpl's margin rules are not clear enough to estimate one here.",
+    posFree: "Free at Perpl: {free}",
+    posManage: "Manage this position in Trade →",
+    posRaw: "{market} {side} {size} (details are in Trade)",
+    sideLong: "long",
+    sideShort: "short",
+    wordLong: "long",
+    wordShort: "short",
+    noteAdds: "A new {market} trade on this side adds to this position.",
+    noteUp: "Your {side} is up {gain}. A new {market} trade adds to it.",
+    noteRoom:
+      "Your {side} is down {loss}. Perpl makes a new {market} trade cover that first, so this press can add about {add}.",
+    noteBlocked:
+      "Your {side} is down {loss}. Perpl makes a new {market} trade cover that first, so a new {market} trade can't fit until you add about {need} more or close or shrink this position.",
+    noteOpposite:
+      "You picked {chosen}, the opposite of your {held}. On Perpl that reduces or closes it (a bigger order flips it); it does not open a new trade. This app does not send that from here: close or shrink the {held} in Trade first.",
     addLossTitle: "Adding to this position needs more cash first",
     addLossBody:
-      "Your open position is down ${loss}. Perpl makes an add cover that loss out of your free balance before it accepts anything new. You have ${free} free, so there is room for ${room}, and Perpl will not fill less than $3.",
+      "You have ${free} free, so there is room for ${room}, and Perpl will not fill less than $3.",
     addLossOptions: "What you can do:",
     addLossMore:
       "Put in more MON: pick a bigger share above. You are about ${more} short at Perpl, and Perpl only takes deposits of $10 or more.",
@@ -334,6 +391,12 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
   // What is already open at Perpl, read through the hunter's own key — so
   // nobody has to go to app.perpl.xyz to find out what is holding margin.
   const [positions, setPositions] = useState<PositionView[]>([]);
+  // What the exchange says about the position this panel would add to, the
+  // live MON mark, and the free collateral — refreshed with every load, so the
+  // position card moves with the quote.
+  const [chainPos, setChainPos] = useState<ChainPosition | null>(null);
+  const [quoteMark, setQuoteMark] = useState<number | null>(null);
+  const [freeUsd, setFreeUsd] = useState<number | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState<Step | null>(null);
@@ -443,6 +506,22 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         return;
       }
 
+      // The exchange's own figures for the open MON position, when there is one:
+      // collateral, funding, its mark. A failed read is just no figures.
+      const tradedMarket = executableMarket(ONE_CLICK.market);
+      const accountId = accountRes?.account?.accountId;
+      const chain =
+        tradedMarket &&
+        typeof accountId === "number" &&
+        openPositions.some((p) => p.market === ONE_CLICK.market)
+          ? await readChainPosition(
+              pub,
+              tradedMarket.id,
+              accountId,
+              tradedMarket.priceDecimals,
+            )
+          : null;
+
       const now = Date.now();
       // IT MUST NAME THE MARKET WE INTEND TO TRADE. Taking the newest live
       // leash of any market is wrong and was only working by luck: this wallet
@@ -525,6 +604,15 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       setLiveDigest(live?.digest ?? null);
       setBalances(b);
       setPositions(accountRes?.account?.positions ?? []);
+      setChainPos(chain);
+      setQuoteMark(
+        typeof quoteRes?.markUsd === "number" ? quoteRes.markUsd : null,
+      );
+      setFreeUsd(
+        typeof accountRes?.account?.availableUsd === "number"
+          ? accountRes.account.availableUsd
+          : null,
+      );
       setPending(usable);
       setPlanFor(forKey);
       setPlan(routed.plan);
@@ -541,6 +629,14 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     const id = setTimeout(() => void load(), 0);
     return () => clearTimeout(id);
   }, [load]);
+
+  // Keep the quote, the position card and the plan current while the screen is
+  // open. Never while a press is running: that one runs the plan it started with.
+  useEffect(() => {
+    if (busy) return;
+    const id = setInterval(() => void load(), 30_000);
+    return () => clearInterval(id);
+  }, [load, busy]);
 
   // The Savings slider. Used on the main screen AND on the "not enough yet"
   // screen: a wallet that is short at the saved share has to be able to lower it
@@ -707,6 +803,123 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     </Note>
   );
 
+  // What the hunter already holds, and what it means for THIS press. Shown
+  // before any press and on every screen that can end in "blocked", because the
+  // 2026-12-08 failure was a losing position nobody had been told about.
+  const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
+  const price = (n: number) => `$${n.toFixed(6)}`;
+  const cards = buildCards(positions, ONE_CLICK.market, quoteMark, chainPos);
+  const note: AddNote = addNote({
+    cards,
+    market: ONE_CLICK.market,
+    side,
+    plan,
+  });
+  const sideWord = (sd: "long" | "short") =>
+    sd === "long" ? t.sideLong : t.sideShort;
+  const noteText = (() => {
+    const m = ONE_CLICK.market;
+    switch (note.kind) {
+      case "none":
+        return null;
+      case "adds":
+        return note.gainUsd > 0
+          ? t.noteUp
+              .replace("{side}", sideWord(note.side))
+              .replace("{gain}", money(note.gainUsd))
+              .replace("{market}", m)
+          : t.noteAdds.replace("{market}", m);
+      case "room":
+        return t.noteRoom
+          .replace("{side}", sideWord(note.side))
+          .replace("{loss}", money(note.lossUsd))
+          .replace("{market}", m)
+          .replace("{add}", money(note.addUsd));
+      case "blocked":
+        return t.noteBlocked
+          .replace("{side}", sideWord(note.side))
+          .replace("{loss}", money(note.lossUsd))
+          .replaceAll("{market}", m)
+          .replace("{need}", money(note.needUsd));
+      case "opposite":
+        return t.noteOpposite
+          .replace(
+            "{chosen}",
+            note.chosen === "long" ? t.wordLong : t.wordShort,
+          )
+          .replaceAll("{held}", sideWord(note.held));
+    }
+  })();
+  const positionsCard = cards.length > 0 && (
+    <Note tone="warn" title={t.posTitle}>
+      {cards.map((c, i) =>
+        c.raw ? (
+          <span key={i} className="block font-mono text-xs">
+            {t.posRaw
+              .replace("{market}", c.market)
+              .replace("{side}", c.side)
+              .replace("{size}", String(c.size))}
+          </span>
+        ) : (
+          <span key={i} className="mb-2 block text-xs">
+            <span className="block font-mono font-semibold">
+              {c.side === "short" ? t.posShort : t.posLong} {c.market} ·{" "}
+              {c.size.toLocaleString("en-US")} · {c.leverageX}x
+            </span>
+            {c.entryUsd !== null && (
+              <span className="block font-mono">
+                {t.posEntryNow
+                  .replace("{entry}", price(c.entryUsd))
+                  .replace(
+                    "{now}",
+                    c.markUsd !== null ? price(c.markUsd) : "?",
+                  )}
+              </span>
+            )}
+            {c.pnlUsd !== null && (
+              <span className="block font-mono">
+                {t.posPnl}{" "}
+                <span
+                  className={c.pnlUsd < 0 ? "text-alert" : "text-phosphor"}
+                  translate="no"
+                >
+                  {c.pnlUsd < 0 ? "" : "+"}
+                  {money(c.pnlUsd)}
+                  {c.pnlPct !== null
+                    ? ` (${c.pnlPct < 0 ? "" : "+"}${c.pnlPct.toFixed(1)}%)`
+                    : ""}
+                </span>
+              </span>
+            )}
+            {c.collateralUsd !== null && c.equityUsd !== null && (
+              <span className="block font-mono">
+                {t.posMoney
+                  .replace("{c}", money(c.collateralUsd))
+                  .replace("{e}", money(c.equityUsd))}
+              </span>
+            )}
+            {c.collateralUsd !== null && (
+              <span className="text-ink-dim mt-0.5 block">
+                {c.noLiquidation ? t.posNoLiq : t.posLiqUnknown}
+              </span>
+            )}
+          </span>
+        ),
+      )}
+      {freeUsd !== null && (
+        <span className="block font-mono text-xs">
+          {t.posFree.replace("{free}", money(freeUsd))}
+        </span>
+      )}
+      {noteText && (
+        <span className="mt-2 block text-xs font-semibold">{noteText}</span>
+      )}
+      <a href="/cota/trade" className="mt-2 block font-semibold underline">
+        {t.posManage}
+      </a>
+    </Note>
+  );
+
   if (!plan.ok && plan.reason === "not_enrolled") {
     return (
       <Panel className="space-y-3" noTranslate>
@@ -750,13 +963,13 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     return (
       <Panel className="space-y-3" noTranslate>
         <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
+        {positionsCard}
         {pendingNote}
         {!pending && pctControl}
         {sideControl}
         <Note tone="warn" title={t.addLossTitle}>
           <span className="block">
             {t.addLossBody
-              .replace("{loss}", ausdLabel(a.loss6))
               .replace("{free}", ausdLabel(a.free6))
               .replace("{room}", ausdLabel(a.maxAdd6))}
           </span>
@@ -779,6 +992,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     return (
       <Panel className="space-y-3" noTranslate>
         <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
+        {positionsCard}
         <Note tone="warn" title={t.tooSmallTitle}>
           {t.tooSmallBody}
         </Note>
@@ -796,6 +1010,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     return (
       <Panel className="space-y-3" noTranslate>
         <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
+        {positionsCard}
         <div>
           <p className="text-ink text-sm font-semibold">{t.short}</p>
           <p className="text-ink-faint mt-1 text-xs">{t.shortNote}</p>
@@ -873,6 +1088,8 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
         <p className="text-ink-faint mt-1 text-xs">{t.lede}</p>
       </div>
+
+      {positionsCard}
 
       {/* A swap that landed whose deposit did not. The press below finishes THAT
           deposit and swaps nothing. */}
@@ -1061,35 +1278,6 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       {result?.ok && (
         <Note tone="success" title={t.doneTitle}>
           {t.doneBody}
-        </Note>
-      )}
-
-      {positions.length > 0 && (
-        <Note
-          tone="warn"
-          title={
-            lang === "es"
-              ? "Ya tienes posiciones abiertas en Perpl"
-              : "You already have open positions at Perpl"
-          }
-        >
-          {positions.map((p) => (
-            <span key={p.pid} className="block font-mono text-xs">
-              {p.market} {p.side} {p.size}
-              {p.scaled ? "" : " (raw)"} · {p.leverageX}x
-              {p.entryUsd !== null && p.scaled ? ` · entry $${p.entryUsd}` : ""}
-            </span>
-          ))}
-          <span className="mt-1 block">
-            {opensAgainst(positions, ONE_CLICK.market, side)
-              ? refusalText("position_open", lang)
-              : lang === "es"
-                ? "Una nueva orden se sumará a esta posición."
-                : "A new order will add to this position."}
-          </span>
-          <a href="/cota/trade" className="mt-2 block font-semibold underline">
-            {lang === "es" ? "Ir a operar →" : "Go to trade →"}
-          </a>
         </Note>
       )}
 
