@@ -19,8 +19,10 @@
 
 import type { LocalAccount } from "viem";
 import { swapMonToAusd } from "./ausd-route";
-import { fundPerpl } from "./deposit";
+import { AUSD_ABI, AUSD_ADDRESS, DepositNotSent, fundPerpl } from "./deposit";
 import { SWAP_SLIPPAGE_BPS } from "./route-plan";
+import { splitAusd } from "./savings";
+import { publicClient } from "./swap";
 import { signAndAnchorCota } from "./sign";
 import { newBrowserNonce } from "./sign";
 import { cotaDigest, type CotaMessage } from "./typedData";
@@ -43,8 +45,43 @@ export interface Carry {
   digest: string | null;
   /** True when leg 1 of the swap really crossed Kuru's book. */
   wentThroughOrderBook: boolean | null;
+  /**
+   * AUSD (6dp) the swap added to the wallet: the balance AFTER minus the balance
+   * BEFORE, never the absolute balance, which also holds the savings. Set by
+   * the swap step.
+   */
+  receivedAusd6?: bigint;
   /** AUSD (6dp) the deposit step really posted. Set by the deposit step. */
   depositedAusd6?: bigint;
+}
+
+/**
+ * The Perpl part of what the swap just delivered, and nothing else. Never the
+ * wallet's balance: the savings (and anything held before) stay put.
+ */
+function perplPart(carry: Carry, plan: Pick<Plan, "savingsBps">): bigint {
+  const received = carry.receivedAusd6;
+  if (received === undefined || received <= 0n) {
+    throw new DepositNotSent(
+      "The swap's AUSD could not be measured, so nothing was deposited.",
+      "unmeasured",
+    );
+  }
+  return splitAusd(received, plan.savingsBps).deposit6;
+}
+
+/** Thrown before the swap is sent: nothing has moved. */
+function notStarted(message: string): Error {
+  return Object.assign(new Error(message), { nothingSent: true });
+}
+
+async function readAusd(owner: `0x${string}`): Promise<bigint> {
+  return (await publicClient().readContract({
+    address: AUSD_ADDRESS,
+    abi: AUSD_ABI,
+    functionName: "balanceOf",
+    args: [owner],
+  })) as bigint;
 }
 
 export function buildRunners(args: {
@@ -64,6 +101,9 @@ export function buildRunners(args: {
 }): Runners {
   const { account, plan, ceilings, carry } = args;
   const note = args.onStep ?? (() => {});
+  const recordDeposit = (amount6: bigint) => {
+    carry.depositedAusd6 = amount6;
+  };
 
   return {
     swap: async () => {
@@ -71,18 +111,36 @@ export function buildRunners(args: {
       // The Uniswap v4 pool or our desk, whichever pays more — the same choice
       // /cota/swap makes (ausd-route.ts). Either is one atomic transaction: it
       // pays at least its floor or reverts, so a failure never strands USDC.
+      //
+      // The wallet may already hold savings from earlier presses, so what this
+      // swap delivered is the balance delta, read either side of it.
+      let before: bigint;
+      try {
+        before = await readAusd(account.address);
+      } catch {
+        throw notStarted("Could not read your AUSD balance before the swap.");
+      }
       const r = await swapMonToAusd(account, plan.swapMonWei, undefined, {
         slippageBps: SWAP_SLIPPAGE_BPS,
         minAusdOut: args.swapMinAusd6,
       });
       carry.wentThroughOrderBook = false;
+      // A failed read here must not fail the swap step: the swap has happened.
+      // Left unset, the deposit refuses and the AUSD stays in the wallet.
+      try {
+        const after = await readAusd(account.address);
+        carry.receivedAusd6 = after > before ? after - before : 0n;
+      } catch {
+        carry.receivedAusd6 = undefined;
+      }
       return r.hash;
     },
 
     deposit: async () => {
       note("deposit");
-      const r = await fundPerpl(account, plan.depositAusd6);
-      carry.depositedAusd6 = r.amount6dp;
+      const amount6 = perplPart(carry, plan);
+      const r = await fundPerpl(account, amount6);
+      recordDeposit(r.amount6dp);
       return r.txHash;
     },
 

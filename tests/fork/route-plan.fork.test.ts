@@ -160,23 +160,21 @@ d(
       ).toBe(s.ausdOut - plan.depositAusd6);
     });
 
-    it("accounts for AUSD already in the wallet", async () => {
+    it("ignores AUSD already in the wallet: the plan is the same", async () => {
       const account = privateKeyToAccount(generatePrivateKey());
-      const bal: Balances = {
+      const mk = (walletAusd6: bigint): Balances => ({
         walletMonWei: parseEther("3700"),
-        walletAusd6: 9_000_000n,
+        walletAusd6,
         perplAusd6: 0n,
-      };
-      const routed = await planWithRouteQuote(bal, cond, (m) =>
-        quoteExecutableRoutes(account.address, m),
-      );
-      if (!routed.plan.ok || !routed.swap)
+      });
+      const quote = (m: bigint) => quoteExecutableRoutes(account.address, m);
+      const a = await planWithRouteQuote(mk(0n), cond, quote);
+      const b = await planWithRouteQuote(mk(9_000_000n), cond, quote);
+      if (!a.plan.ok || !b.plan.ok || !b.swap)
         throw new Error("expected a routed plan");
-      // Needs ~1 AUSD more, not 10.
-      expect(Number(routed.swap.expectedAusd6)).toBeLessThan(2_000_000);
-      expect(routed.swap.minAusd6).toBeGreaterThanOrEqual(
-        routed.plan.depositAusd6 - 9_000_000n,
-      );
+      // Still buys the whole ~10 AUSD deposit; the 9 AUSD is savings.
+      expect(Number(b.swap.expectedAusd6)).toBeGreaterThan(10_000_000);
+      expect(b.plan.depositAusd6).toBe(a.plan.depositAusd6);
     });
 
     it("drops a desk quote this wallet cannot run, so the shown price is the one it gets", async () => {

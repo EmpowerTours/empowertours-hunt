@@ -134,18 +134,17 @@ describe("planOneClick — the hunter who just collected one spawn", () => {
 });
 
 describe("planOneClick — skipping what is already done", () => {
-  it("skips the swap when the wallet already holds the AUSD", () => {
-    const r = planOneClick(
+  it("never counts AUSD already in the wallet: the deposit is bought with MON", () => {
+    const withAusd = planOneClick(
       { walletMonWei: WEI, walletAusd6: TEN_DOLLARS, perplAusd6: 0n },
       base,
     );
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      // The AUSD already covers the deposit, so no MON is touched at all.
-      expect(r.steps).toEqual(["deposit", "leash", "trade"]);
-      expect(r.swapMonWei).toBe(0n);
-      expect(r.depositAusd6).toBe(TEN_DOLLARS);
-    }
+    const without = planOneClick(
+      { walletMonWei: WEI, walletAusd6: 0n, perplAusd6: 0n },
+      base,
+    );
+    // The wallet's AUSD is the hunter's savings. It changes nothing here.
+    expect(withAusd).toEqual(without);
   });
 
   it("skips swap and deposit when Perpl already holds the collateral", () => {
@@ -223,13 +222,13 @@ describe("planOneClick — gas is reserved, not borrowed from the swap", () => {
     expect(withGas.ok).toBe(true);
   });
 
-  it("still demands gas when no swap is needed, because deposit costs gas too", () => {
+  it("a wallet with AUSD but no MON is short: the AUSD is not spent", () => {
     const r = planOneClick(
       { walletMonWei: 0n, walletAusd6: TEN_DOLLARS, perplAusd6: 0n },
       base,
     );
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.shortfallMonWei).toBe(GAS);
+    if (!r.ok) expect(r.reason).toBe("short");
   });
 });
 
@@ -401,10 +400,10 @@ describe("the shortfall must be a number that actually works", () => {
 
 describe("planOneClick — dust is left alone", () => {
   it("does not sell MON worth less than the gas it costs to sell", () => {
-    // Enough AUSD to deposit without touching the MON, and MON worth less than
-    // the reserve. Selling it would make the hunter poorer in exchange for a
-    // larger number on a screen — on Monad especially, where the whole gas
-    // limit is charged whether the call needed it or not.
+    // MON worth less than the reserve. Selling it would make the hunter poorer
+    // in exchange for a larger number on a screen — on Monad especially, where
+    // the whole gas limit is charged whether the call needed it or not. The
+    // AUSD already in the wallet is savings and does not make up the gap.
     const r = planOneClick(
       {
         walletMonWei: GAS + GAS / 4n,
@@ -413,13 +412,8 @@ describe("planOneClick — dust is left alone", () => {
       },
       base,
     );
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      // The AUSD covers the floor on its own, so no MON is sold.
-      expect(r.steps).not.toContain("swap");
-      expect(r.swapMonWei).toBe(0n);
-      expect(r.depositAusd6).toBe(TEN_DOLLARS);
-    }
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("short");
   });
 });
 

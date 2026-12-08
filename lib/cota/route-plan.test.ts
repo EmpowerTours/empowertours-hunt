@@ -73,29 +73,16 @@ describe("planWithRouteQuote", () => {
     expect(r.plan.swapMonWei).toBeGreaterThan(old.swapMonWei);
   });
 
-  it("accounts for AUSD already in the wallet: only the remainder is bought", async () => {
-    const full = await planWithRouteQuote(wallet(), base, pool());
-    const part = await planWithRouteQuote(
-      wallet({ walletAusd6: 11_519_903n }),
-      base,
-      pool(),
-    );
-    if (!full.plan.ok || !part.plan.ok || !part.swap) throw new Error("ok");
-    expect(part.plan.swapMonWei).toBeLessThan(full.plan.swapMonWei / 10n);
-    expect(part.swap.minAusd6).toBeGreaterThanOrEqual(
-      part.plan.depositAusd6 - 11_519_903n,
-    );
-  });
-
-  it("sells nothing and asks for no quote when the wallet already holds enough AUSD", async () => {
+  it("ignores AUSD already in the wallet: it is savings, not deposit money", async () => {
     const quote = vi.fn(pool());
-    const r = await planWithRouteQuote(
+    const none = await planWithRouteQuote(wallet(), base, pool());
+    const rich = await planWithRouteQuote(
       wallet({ walletAusd6: 20_000_000n }),
       base,
       quote,
     );
-    expect(r.swap).toBeNull();
-    expect(quote).not.toHaveBeenCalled();
+    expect(quote).toHaveBeenCalled();
+    expect(rich).toEqual(none);
   });
 
   it("uses the desk when it pays more", async () => {

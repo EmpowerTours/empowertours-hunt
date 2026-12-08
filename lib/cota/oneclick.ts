@@ -27,13 +27,19 @@
 // caller estimates it and passes it in.
 // ---------------------------------------------------------------------------
 
+import { grossForDeposit } from "./savings";
+
 /** What a single press will actually do, in order. */
 export type Step = "swap" | "deposit" | "leash" | "trade";
 
 export interface Balances {
   /** Native MON in the hunter's wallet, in wei. */
   walletMonWei: bigint;
-  /** AUSD already in the wallet, at 6 decimals. */
+  /**
+   * AUSD already in the wallet, at 6 decimals. INFORMATION ONLY: the plan never
+   * spends it. It is the hunter's savings (see savings.ts), and an Invest buys
+   * the AUSD it deposits with MON, every time.
+   */
   walletAusd6: bigint;
   /** AUSD already posted at Perpl as collateral, at 6 decimals. */
   perplAusd6: bigint;
@@ -104,15 +110,28 @@ export interface Conditions {
    * are the same sentence.
    */
   targetMonWei: bigint | null;
+  /**
+   * Share of the AUSD the swap delivers that stays in the wallet as savings,
+   * in basis points (1000 = 10%). Omitted is 0. The swap is sized so the rest
+   * still covers the deposit, even at the swap's minimum. See savings.ts.
+   */
+  savingsBps?: bigint;
 }
 
 export interface Plan {
   ok: true;
   steps: Step[];
-  /** MON to sell for AUSD. Zero when the wallet already holds enough AUSD. */
+  /** MON to sell for AUSD. Zero when nothing needs funding. */
   swapMonWei: bigint;
-  /** AUSD to post to Perpl. Zero when the account is already funded. */
+  /**
+   * AUSD to post to Perpl, guaranteed even if the swap lands at its minimum.
+   * Zero when the account is already funded. The order is sized from this.
+   */
   depositAusd6: bigint;
+  /** AUSD the swap must deliver, savings included. Zero when nothing is sold. */
+  buyAusd6: bigint;
+  /** Share of the swap's AUSD kept in the wallet, bps. */
+  savingsBps: bigint;
   /** Collateral that will back the trade once the steps above have run. */
   tradeAusd6: bigint;
   /**
@@ -241,6 +260,10 @@ export const ORDER_HEADROOM_BPS = 250n;
  * would be the product contradicting its own claim.
  */
 export function planOneClick(b: Balances, c: Conditions): OneClick {
+  const savingsBps = c.savingsBps ?? 0n;
+  if (savingsBps < 0n || savingsBps >= 10_000n) {
+    throw new RangeError("savingsBps must be in [0, 10000)");
+  }
   if (!c.enrolled) {
     return {
       ok: false,
@@ -289,7 +312,9 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
       : c.targetMonWei > spendableMonWei
         ? spendableMonWei
         : c.targetMonWei;
-  const chosen6 = ausdForMon(chosenMonWei, c.monUsd, c.slippageBps);
+  // What the chosen MON is worth, less the savings cut: the Perpl part.
+  const chosenGross6 = ausdForMon(chosenMonWei, c.monUsd, c.slippageBps);
+  const chosen6 = chosenGross6 - (chosenGross6 * savingsBps) / 10_000n;
 
   // The deposit is the larger of what the venue demands and what was asked
   // for — never more than one, never less than the other. Perpl refuses
@@ -298,6 +323,7 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   const wanted6 = chosen6 > required6 ? chosen6 : required6;
 
   let depositAusd6 = 0n;
+  let buyAusd6 = 0n;
   let swapMonWei = 0n;
   // True when the chosen share was too small to deposit and was dropped rather
   // than rounded up. The screen has to say so; silently doing something ten
@@ -321,29 +347,27 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
     chosenTooSmall = true;
   } else if (wanted6 > 0n) {
     depositAusd6 = wanted6 < c.minDeposit6 ? c.minDeposit6 : wanted6;
-    const fromWallet =
-      b.walletAusd6 >= depositAusd6 ? depositAusd6 : b.walletAusd6;
-    const toBuy = depositAusd6 - fromWallet;
+    // THE WALLET'S OWN AUSD IS NEVER COUNTED. The deposit is bought with MON in
+    // full, plus the savings cut on top, so savings can only grow.
+    buyAusd6 = grossForDeposit(depositAusd6, savingsBps);
 
-    if (toBuy > 0n) {
-      // Exactly enough to buy the shortfall, not the balance. monForAusd rounds
-      // up and carries the slippage allowance, so the swap still clears the
-      // floor without reaching for anything else the hunter owns.
-      swapMonWei = monForAusd(toBuy, c.monUsd, c.slippageBps);
-      if (swapMonWei > spendableMonWei) {
-        const needMonWei =
-          monToYieldAusd(toBuy, c.monUsd, c.slippageBps) + c.gasReserveWei;
-        return {
-          ok: false,
-          reason: "short",
-          shortfallMonWei:
-            needMonWei > b.walletMonWei ? needMonWei - b.walletMonWei : 0n,
-          haveMonWei: b.walletMonWei,
-          needMonWei,
-        };
-      }
-      steps.push("swap");
+    // Exactly enough to buy the deposit and its savings, not the balance.
+    // monForAusd rounds up and carries the slippage allowance, so the swap
+    // still clears the floor without reaching for anything else the hunter owns.
+    swapMonWei = monForAusd(buyAusd6, c.monUsd, c.slippageBps);
+    if (swapMonWei > spendableMonWei) {
+      const needMonWei =
+        monToYieldAusd(buyAusd6, c.monUsd, c.slippageBps) + c.gasReserveWei;
+      return {
+        ok: false,
+        reason: "short",
+        shortfallMonWei:
+          needMonWei > b.walletMonWei ? needMonWei - b.walletMonWei : 0n,
+        haveMonWei: b.walletMonWei,
+        needMonWei,
+      };
     }
+    steps.push("swap");
     steps.push("deposit");
   }
 
@@ -408,6 +432,8 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
     steps,
     swapMonWei,
     depositAusd6,
+    buyAusd6,
+    savingsBps,
     tradeAusd6,
     orderNotional6,
     chosenTooSmall,
