@@ -432,7 +432,14 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         askUsd: monUsd,
       });
       if (addLoss6 === null) {
-        if (latest.current.isCurrent(token)) setFailed(t.noPosPrice);
+        if (latest.current.isCurrent(token)) {
+          // Drop the old plan too: a same-settings reload would otherwise leave
+          // it pressable, running its swap and deposit before the route refuses.
+          setPlan(null);
+          setPlanFor(null);
+          setPositions([]);
+          setFailed(t.noPosPrice);
+        }
         return;
       }
 
@@ -514,6 +521,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       // Everything the screen shows is applied together, and only if no newer
       // load has started since this one did.
       if (!latest.current.isCurrent(token)) return;
+      setFailed(null);
       setLiveDigest(live?.digest ?? null);
       setBalances(b);
       setPositions(accountRes?.account?.positions ?? []);
@@ -677,6 +685,28 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     </div>
   );
 
+  const pendingNote = pending && (
+    <Note tone="warn" title={t.pendingTitle}>
+      <span className="block">
+        {t.pendingBody.replace(
+          "{perpl}",
+          ausdLabel(BigInt(pending.perplAusd6)),
+        )}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (savingsAddress) clearPending(savingsAddress);
+          void load();
+        }}
+        className="text-ink-faint mt-2 text-[11px] underline"
+      >
+        {t.pendingForget}
+      </button>
+    </Note>
+  );
+
   if (!plan.ok && plan.reason === "not_enrolled") {
     return (
       <Panel className="space-y-3" noTranslate>
@@ -720,6 +750,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     return (
       <Panel className="space-y-3" noTranslate>
         <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
+        {pendingNote}
         {!pending && pctControl}
         {sideControl}
         <Note tone="warn" title={t.addLossTitle}>
@@ -727,7 +758,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
             {t.addLossBody
               .replace("{loss}", ausdLabel(a.loss6))
               .replace("{free}", ausdLabel(a.free6))
-              .replace("{room}", `$${ausdLabel(a.maxAdd6)}`)}
+              .replace("{room}", ausdLabel(a.maxAdd6))}
           </span>
           <span className="mt-2 block font-semibold">{t.addLossOptions}</span>
           <span className="block">
@@ -845,27 +876,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
 
       {/* A swap that landed whose deposit did not. The press below finishes THAT
           deposit and swaps nothing. */}
-      {pending && (
-        <Note tone="warn" title={t.pendingTitle}>
-          <span className="block">
-            {t.pendingBody.replace(
-              "{perpl}",
-              ausdLabel(BigInt(pending.perplAusd6)),
-            )}
-          </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (savingsAddress) clearPending(savingsAddress);
-              void load();
-            }}
-            className="text-ink-faint mt-2 text-[11px] underline"
-          >
-            {t.pendingForget}
-          </button>
-        </Note>
-      )}
+      {pendingNote}
 
       {/* HOW MUCH, and WHICH WAY. Both were decided for the hunter before: the
           amount by whatever the venue's floor happened to be, and the direction
