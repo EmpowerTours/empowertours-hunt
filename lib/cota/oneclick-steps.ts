@@ -20,6 +20,7 @@
 import type { LocalAccount } from "viem";
 import { swapMonToAusd } from "./ausd-route";
 import { fundPerpl } from "./deposit";
+import { SWAP_SLIPPAGE_BPS } from "./route-plan";
 import { signAndAnchorCota } from "./sign";
 import { newBrowserNonce } from "./sign";
 import { cotaDigest, type CotaMessage } from "./typedData";
@@ -55,6 +56,8 @@ export function buildRunners(args: {
   notionalUsd: number;
   leverageX: number;
   carry: Carry;
+  /** The least AUSD the hunter was shown for the swap; see route-plan.ts. */
+  swapMinAusd6?: bigint;
   /** Smallest order Perpl fills; a shrunken order under it is not sent. */
   minOrder6?: bigint;
   onStep?: (step: Step, detail?: string) => void;
@@ -68,7 +71,10 @@ export function buildRunners(args: {
       // The Uniswap v4 pool or our desk, whichever pays more — the same choice
       // /cota/swap makes (ausd-route.ts). Either is one atomic transaction: it
       // pays at least its floor or reverts, so a failure never strands USDC.
-      const r = await swapMonToAusd(account, plan.swapMonWei);
+      const r = await swapMonToAusd(account, plan.swapMonWei, undefined, {
+        slippageBps: SWAP_SLIPPAGE_BPS,
+        minAusdOut: args.swapMinAusd6,
+      });
       carry.wentThroughOrderBook = false;
       return r.hash;
     },

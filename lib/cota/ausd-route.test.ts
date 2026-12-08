@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { chooseRoute, runAusdSwap, type AusdRunners } from "./ausd-route";
+import {
+  SwapBelowMinimum,
+  chooseRoute,
+  runAusdSwap,
+  type AusdRunners,
+} from "./ausd-route";
 
 const H = "0xabc" as const;
 
@@ -71,5 +76,29 @@ describe("runAusdSwap", () => {
   it("says so when nothing can fill", async () => {
     const r = runners({ quote: vi.fn(async () => ({ v4: null, desk: null, deskAvailable: null })) });
     await expect(runAusdSwap(1n, r)).rejects.toThrow(/Neither/);
+  });
+});
+
+describe("runAusdSwap — the minimum the hunter was shown", () => {
+  it("runs when the live quote still clears it", async () => {
+    const r = runners({});
+    const out = await runAusdSwap(1n, r, undefined, { minAusdOut: 20n });
+    expect(out.route).toBe("desk");
+  });
+
+  it("refuses before sending anything when the live quote is under it", async () => {
+    const r = runners({});
+    const err = await runAusdSwap(1n, r, undefined, { minAusdOut: 21n }).catch(
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(SwapBelowMinimum);
+    expect(err.nothingSent).toBe(true);
+    expect(r.v4).not.toHaveBeenCalled();
+    expect(r.desk).not.toHaveBeenCalled();
+  });
+
+  it("has no floor when none is given", async () => {
+    const r = runners({});
+    await expect(runAusdSwap(1n, r)).resolves.toBeTruthy();
   });
 });

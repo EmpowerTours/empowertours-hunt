@@ -257,14 +257,20 @@ export async function swapMonToAusdViaV4(args: {
   account: LocalAccount;
   monWei: bigint;
   slippageBps?: number;
+  /** The minimum the hunter was shown; the on-chain floor is never below it. */
+  floorAusd?: bigint;
   onSent?: (hash: Hex) => void;
 }): Promise<{ hash: Hex; ausdOut: bigint }> {
   const { account, monWei } = args;
   const pc = publicClient();
   const quote = await quoteMonToAusdV4(monWei);
+  const fromQuote = v4MinOut(quote, args.slippageBps ?? 100);
   const tx = buildMonToAusdSwap({
     monWei,
-    minAusdOut: v4MinOut(quote, args.slippageBps ?? 100),
+    minAusdOut:
+      args.floorAusd !== undefined && args.floorAusd > fromQuote
+        ? args.floorAusd
+        : fromQuote,
     deadlineSec: BigInt(Math.floor(Date.now() / 1000) + 300),
   });
   // Simulated first, always: Monad charges the full gas limit on a revert.
