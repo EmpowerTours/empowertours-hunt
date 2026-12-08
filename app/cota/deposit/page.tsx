@@ -215,7 +215,7 @@ function DepositPageInner() {
       const res = await fundPerpl(account, amt);
       setAction(res.action);
       setTxHash(res.txHash);
-      setAmountDone(amt);
+      setAmountDone(res.amount6dp);
       setPhase("done");
       void refreshBalance();
       // The deposit has landed; the money is safe whatever happens next. A
