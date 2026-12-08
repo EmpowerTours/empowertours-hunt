@@ -36,6 +36,8 @@ import { runPlan } from "@/lib/cota/oneclick-run";
 import { buildRunners, type Carry } from "@/lib/cota/oneclick-steps";
 import { SWAP_SIZING_BPS, planWithRouteQuote } from "@/lib/cota/route-plan";
 import { splitAusd } from "@/lib/cota/savings";
+import { clearPending, readPending } from "@/lib/cota/pending-deposit";
+import { planDepositRecovery } from "@/lib/cota/recovery";
 
 const d = RPC ? describe : describe.skip;
 const WEI = 10n ** 18n;
@@ -132,12 +134,20 @@ const sent: { targetNotionalUsd: number }[] = [];
 let snapshot: unknown;
 beforeEach(async () => {
   snapshot = await rpc("evm_snapshot", []);
+  const mem = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k),
+  });
 });
 afterEach(async () => {
   sent.length = 0;
   vi.unstubAllGlobals();
   await rpc("evm_revert", [snapshot]);
 });
+
+const MON_HEX = (n: bigint) => "0x" + n.toString(16);
 
 /** A funded hunter: MON for the swap, `saved` AUSD already in the wallet. */
 async function hunter(opts: { saved: bigint; account: boolean }) {
@@ -160,11 +170,7 @@ async function hunter(opts: { saved: bigint; account: boolean }) {
 }
 
 /** Plan from the live pool, then run swap -> deposit -> trade for real. */
-async function invest(
-  account: ReturnType<typeof privateKeyToAccount>,
-  bps: bigint,
-  tamper?: (p: Plan) => Plan,
-) {
+function stubTradeOnly() {
   // Only the trade POST is stubbed; every RPC call still goes to the fork.
   const realFetch = globalThis.fetch;
   vi.stubGlobal(
@@ -180,6 +186,16 @@ async function invest(
       return realFetch(u, init);
     }),
   );
+}
+
+async function invest(
+  account: ReturnType<typeof privateKeyToAccount>,
+  bps: bigint,
+  tamper?: (p: Plan) => Plan,
+  /** Zero the wallet's MON just before the deposit, so the deposit fails. */
+  breakDeposit = false,
+) {
+  stubTradeOnly();
   const bal: Balances = {
     walletMonWei: parseEther("3700"),
     walletAusd6: await ausdOf(account.address),
@@ -207,7 +223,16 @@ async function invest(
     minOrder6: 3_000_000n,
   });
   const before = await ausdOf(account.address);
-  const result = await runPlan(plan.steps, runners, (_s, e) =>
+  const run = breakDeposit
+    ? {
+        ...runners,
+        deposit: async () => {
+          await rpc("anvil_setBalance", [account.address, "0x0"]);
+          return runners.deposit();
+        },
+      }
+    : runners;
+  const result = await runPlan(plan.steps, run, (_s, e) =>
     String((e as Error).message),
   );
   return { plan, swap: routed.swap, carry, result, before };
@@ -307,6 +332,91 @@ d(
       expect(await venueOf(a.address)).toBeNull();
       expect(await ausdOf(a.address)).toBe(SAVED + r.carry.receivedAusd6!);
       expect(sent).toEqual([]);
+    });
+
+    describe("a deposit that fails after the real swap", () => {
+      /** The retry the screen builds from the record: deposit-only plan. */
+      async function retry(account: ReturnType<typeof privateKeyToAccount>) {
+        stubTradeOnly();
+        const rec = readPending(account.address);
+        if (!rec) throw new Error("no pending record");
+        const plan = planDepositRecovery(
+          {
+            walletMonWei: await pub.getBalance({ address: account.address }),
+            walletAusd6: await ausdOf(account.address),
+            perplAusd6: 0n,
+          },
+          { ...cond, savingsBps: 1_000n },
+          BigInt(rec.perplAusd6),
+        );
+        if (!plan.ok) throw new Error("recovery plan blocked");
+        const carry: Carry = { digest: "d", wentThroughOrderBook: null };
+        const runners = buildRunners({
+          account,
+          plan,
+          ceilings,
+          market: "MON",
+          side: "long",
+          notionalUsd: Number(plan.orderNotional6) / 1e6,
+          leverageX: 1,
+          carry,
+          minOrder6: 3_000_000n,
+          pending: rec,
+        });
+        const result = await runPlan(plan.steps, runners, (_s, e) =>
+          String((e as Error).message),
+        );
+        return { plan, rec, result };
+      }
+
+      it("the retry deposits the Perpl share, does not swap again, and keeps the savings", async () => {
+        const a = await hunter({ saved: SAVED, account: false });
+        clearPending(a.address);
+        const first = await invest(a, 1_000n, undefined, true);
+        expect(first.result.failedAt).toBe("deposit");
+        const rec = readPending(a.address)!;
+        const { savings6, deposit6 } = splitAusd(
+          first.carry.receivedAusd6!,
+          1_000n,
+        );
+        expect(BigInt(rec.perplAusd6)).toBe(deposit6);
+        // Nothing at Perpl yet; all AUSD is in the wallet.
+        expect(await venueOf(a.address)).toBeNull();
+        expect(await ausdOf(a.address)).toBe(
+          SAVED + first.carry.receivedAusd6!,
+        );
+
+        // Gas comes back; the retry runs.
+        await rpc("anvil_setBalance", [a.address, MON_HEX(parseEther("2000"))]);
+        const monBefore = await pub.getBalance({ address: a.address });
+        const r = await retry(a);
+        expect(r.result.ok).toBe(true);
+        expect(r.plan.steps).toEqual(["deposit", "trade"]);
+        const monAfter = await pub.getBalance({ address: a.address });
+        // Only gas left the wallet: no second swap (that would be ~1,400 MON).
+        expect(monBefore - monAfter).toBeLessThan(parseEther("1"));
+        expect(await venueOf(a.address)).toBe(deposit6);
+        expect(await ausdOf(a.address)).toBe(SAVED + savings6);
+        expect(readPending(a.address)).toBeNull();
+        expect(deposit6).toBeGreaterThanOrEqual(10_000_000n);
+      });
+
+      it("the retry deposits the record and nothing more, even if more AUSD arrives", async () => {
+        const a = await hunter({ saved: SAVED, account: false });
+        clearPending(a.address);
+        const first = await invest(a, 1_000n, undefined, true);
+        expect(first.result.failedAt).toBe("deposit");
+        const rec = readPending(a.address)!;
+        await rpc("anvil_setBalance", [a.address, MON_HEX(parseEther("2000"))]);
+        await giveAusd(a.address, 1_000_000_000n); // 1,000 AUSD more arrives
+        const walletBefore = await ausdOf(a.address);
+        const r = await retry(a);
+        expect(r.result.ok).toBe(true);
+        expect(await venueOf(a.address)).toBe(BigInt(rec.perplAusd6));
+        expect(await ausdOf(a.address)).toBe(
+          walletBefore - BigInt(rec.perplAusd6),
+        );
+      });
     });
   },
 );

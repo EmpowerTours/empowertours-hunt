@@ -10,6 +10,7 @@ import { SignInPrompt } from "@/components/auth/SignInPrompt";
 import { LanguageSwitch } from "@/components/hunt/LanguageSwitch";
 import { signInAccount } from "@/lib/auth/passkey";
 import { formatAusd, publicClient } from "@/lib/cota/swap";
+import { clearPending } from "@/lib/cota/pending-deposit";
 import {
   AUSD_ABI,
   AUSD_ADDRESS,
@@ -213,6 +214,9 @@ function DepositPageInner() {
     try {
       const { account } = await signInAccount();
       const res = await fundPerpl(account, amt);
+      // A deposit made by hand settles any swap Invest was waiting to deposit,
+      // so a later press cannot deposit the same AUSD a second time.
+      clearPending(account.address);
       setAction(res.action);
       setTxHash(res.txHash);
       setAmountDone(res.amount6dp);

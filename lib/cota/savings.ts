@@ -62,3 +62,11 @@ export function grossForDeposit(deposit6: bigint, savingsBps: bigint): bigint {
   const keep = 10_000n - savingsBps;
   return (deposit6 * 10_000n + keep - 1n) / keep;
 }
+
+/**
+ * What a loaded plan was built for. The plan is only good for the settings it
+ * was built with: a press must never run a plan made for a previous slider value.
+ */
+export function planKeyFor(pct: number | null, savingsPct: number): string {
+  return `${pct ?? "min"}|${clampSavingsPct(savingsPct)}`;
+}

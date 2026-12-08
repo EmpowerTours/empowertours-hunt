@@ -8,6 +8,8 @@ import {
 } from "./oneclick";
 import { runPlan } from "./oneclick-run";
 import { planWithRouteQuote } from "./route-plan";
+import { clearPending, readPending } from "./pending-deposit";
+import { planDepositRecovery } from "./recovery";
 import { splitAusd } from "./savings";
 
 // A mocked four-step Invest run (swap -> deposit -> leash -> trade) through the
@@ -20,6 +22,7 @@ const chain = vi.hoisted(() => ({
   writes: [] as { fn: string; amount: bigint }[],
   readFailsAfterSwap: false,
   readFailsBeforeSwap: false,
+  failDeposit: false,
   swapped: false,
   swapCalls: 0,
   landing: 1,
@@ -50,6 +53,7 @@ vi.mock("./swap", async (orig) => ({
   walletClientFor: () => ({
     writeContract: async (a: { functionName: string; args: bigint[] }) => {
       if (a.functionName === "approve") return "0xaa" as Hex;
+      if (chain.failDeposit) throw new Error("insufficient funds for gas");
       chain.writes.push({ fn: a.functionName, amount: a.args[0] });
       chain.ausd -= a.args[0];
       if (a.functionName === "createAccount") chain.accountId = 7n;
@@ -127,11 +131,13 @@ beforeEach(() => {
     writes: [],
     readFailsAfterSwap: false,
     readFailsBeforeSwap: false,
+    failDeposit: false,
     swapped: false,
     swapCalls: 0,
     landing: 1,
     spot: 0.0072,
   });
+  clearPending(OWNER);
   sent.length = 0;
   vi.stubGlobal(
     "fetch",
@@ -275,13 +281,22 @@ describe("mocked Invest run with savings", () => {
     expect(sent).toEqual([]);
   });
 
-  it("if the balance cannot be read after the swap, nothing is deposited", async () => {
+  it("if the balance cannot be read after the swap, the deposit fails but a retry is still safe", async () => {
     chain.readFailsAfterSwap = true;
     const r = await invest({ bps: 1_000n });
     expect(r.result.ok).toBe(false);
     expect(r.result.outcomes[0]).toMatchObject({ step: "swap", ok: true });
     expect(r.result.failedAt).toBe("deposit");
     expect(chain.writes).toEqual([]);
+    // The record holds the share the swap's own minimum guaranteed: never more
+    // than the real Perpl share, so a retry cannot touch savings.
+    const rec = readPending(OWNER)!;
+    expect(BigInt(rec.perplAusd6)).toBe(
+      splitAusd(r.swap.minAusd6, 1_000n).deposit6,
+    );
+    expect(BigInt(rec.perplAusd6)).toBeLessThanOrEqual(
+      splitAusd(r.swap.expectedAusd6, 1_000n).deposit6,
+    );
   });
 
   it("if the balance cannot be read before the swap, the swap is not sent", async () => {
@@ -290,5 +305,209 @@ describe("mocked Invest run with savings", () => {
     expect(r.result.failedAt).toBe("swap");
     expect(r.result.outcomes[0].nothingSent).toBe(true);
     expect(chain.swapCalls).toBe(0);
+  });
+});
+
+describe("a failed deposit after a landed swap: the retry does not swap again", () => {
+  /** First press: the swap lands, the deposit fails. */
+  async function failedPress(bps = 1_000n) {
+    chain.failDeposit = true;
+    const first = await invest({ bps });
+    chain.failDeposit = false;
+    return first;
+  }
+
+  /** The retry the screen builds from the record: deposit-only plan + runners. */
+  async function retry(opts: { bps?: bigint; walletAusd6?: bigint } = {}) {
+    const rec = readPending(OWNER);
+    if (!rec) throw new Error("no pending record");
+    const plan = planDepositRecovery(
+      {
+        walletMonWei: 3_000n * WEI,
+        walletAusd6: opts.walletAusd6 ?? chain.ausd,
+        perplAusd6: 0n,
+      },
+      { ...cond, savingsBps: opts.bps ?? 1_000n },
+      BigInt(rec.perplAusd6),
+    );
+    if (!plan.ok) throw new Error("recovery plan blocked");
+    const carry: Carry = { digest: "d", wentThroughOrderBook: null };
+    const runners = buildRunners({
+      account: { address: OWNER } as never,
+      plan,
+      ceilings,
+      market: "MON",
+      side: "long",
+      notionalUsd: Number(plan.orderNotional6) / 1e6,
+      leverageX: 1,
+      carry,
+      minOrder6: 3_000_000n,
+      pending: rec,
+    });
+    const result = await runPlan(plan.steps, runners, (_s, e) =>
+      String((e as Error).message),
+    );
+    return { plan, rec, carry, result };
+  }
+
+  it("records the swap and its Perpl share before the deposit, savings left out", async () => {
+    const first = await failedPress();
+    expect(first.result.failedAt).toBe("deposit");
+    expect(chain.swapCalls).toBe(1);
+    const rec = readPending(OWNER)!;
+    const { savings6, deposit6 } = splitAusd(
+      first.carry.receivedAusd6!,
+      1_000n,
+    );
+    expect(rec.swapTxHash).toBe("0xcc");
+    expect(BigInt(rec.perplAusd6)).toBe(deposit6);
+    expect(BigInt(rec.savingsAusd6)).toBe(savings6);
+    // Nothing moved at Perpl; every AUSD is still in the wallet.
+    expect(chain.writes).toEqual([]);
+    expect(chain.ausd).toBe(SAVED + first.carry.receivedAusd6!);
+  });
+
+  it("the retry deposits the recorded share, swaps nothing, and clears the record", async () => {
+    const first = await failedPress();
+    const { savings6, deposit6 } = splitAusd(
+      first.carry.receivedAusd6!,
+      1_000n,
+    );
+    const r = await retry();
+    expect(r.result.ok).toBe(true);
+    expect(r.plan.steps).toEqual(["deposit", "trade"]);
+    // Still exactly one swap in total.
+    expect(chain.swapCalls).toBe(1);
+    expect(chain.writes).toEqual([
+      { fn: "depositCollateral", amount: deposit6 },
+    ]);
+    // Old savings and this swap's savings cut both stay in the wallet.
+    expect(chain.ausd).toBe(SAVED + savings6);
+    expect(readPending(OWNER)).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("the retry can only ever deposit the record, however much the wallet holds", async () => {
+    const first = await failedPress();
+    chain.ausd += 5_000_000_000n; // a big transfer lands in the meantime
+    const rec = readPending(OWNER)!;
+    const r = await retry();
+    expect(r.result.ok).toBe(true);
+    expect(chain.writes).toHaveLength(1);
+    expect(chain.writes[0].amount).toBe(BigInt(rec.perplAusd6));
+    expect(chain.writes[0].amount).toBeLessThan(first.carry.receivedAusd6!);
+  });
+
+  it("a second failure keeps the record, so it can be tried again", async () => {
+    await failedPress();
+    chain.failDeposit = true;
+    const r1 = await retry();
+    expect(r1.result.failedAt).toBe("deposit");
+    expect(readPending(OWNER)).not.toBeNull();
+    chain.failDeposit = false;
+    const r2 = await retry();
+    expect(r2.result.ok).toBe(true);
+    expect(readPending(OWNER)).toBeNull();
+    expect(chain.swapCalls).toBe(1);
+  });
+
+  it("a normal press that succeeds leaves no record behind", async () => {
+    const r = await invest({ bps: 1_000n });
+    expect(r.result.ok).toBe(true);
+    expect(readPending(OWNER)).toBeNull();
+  });
+
+  it("with no record and no swap amount, the deposit refuses and sends nothing", async () => {
+    const plan = planDepositRecovery(
+      { walletMonWei: 3_000n * WEI, walletAusd6: chain.ausd, perplAusd6: 0n },
+      cond,
+      10_000_000n,
+    );
+    if (!plan.ok) throw new Error("ok");
+    const runners = buildRunners({
+      account: { address: OWNER } as never,
+      plan,
+      ceilings,
+      market: "MON",
+      side: "long",
+      notionalUsd: 1,
+      leverageX: 1,
+      carry: { digest: "d", wentThroughOrderBook: null },
+    });
+    await expect(runners.deposit()).rejects.toThrow(/could not be measured/);
+    expect(chain.writes).toEqual([]);
+  });
+});
+
+describe("a plan from a previous slider value is never run", () => {
+  it("refuses the swap, sends nothing, when the savings setting changed", async () => {
+    chain.landing = 1;
+    const bal: Balances = {
+      walletMonWei: 3_000n * WEI,
+      walletAusd6: chain.ausd,
+      perplAusd6: 0n,
+    };
+    // Quoted at 10%, then the slider moved to 50% before the press.
+    const routed = await planWithRouteQuote(
+      bal,
+      { ...cond, savingsBps: 1_000n },
+      pool,
+    );
+    if (!routed.plan.ok || !routed.swap) throw new Error("plan");
+    const runners = buildRunners({
+      account: { address: OWNER } as never,
+      plan: routed.plan,
+      ceilings,
+      market: "MON",
+      side: "long",
+      notionalUsd: 10,
+      leverageX: 1,
+      carry: { digest: "d", wentThroughOrderBook: null },
+      swapMinAusd6: routed.swap.minAusd6,
+      expectSavingsBps: 5_000n,
+    });
+    const result = await runPlan(routed.plan.steps, runners, (_s, e) =>
+      String((e as Error).message),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failedAt).toBe("swap");
+    expect(result.outcomes[0].nothingSent).toBe(true);
+    expect(result.outcomes[0].error).toMatch(/savings setting changed/);
+    expect(chain.swapCalls).toBe(0);
+    expect(chain.writes).toEqual([]);
+    expect(readPending(OWNER)).toBeNull();
+  });
+
+  it("runs when the setting matches", async () => {
+    const r = await (async () => {
+      const bal: Balances = {
+        walletMonWei: 3_000n * WEI,
+        walletAusd6: chain.ausd,
+        perplAusd6: 0n,
+      };
+      const routed = await planWithRouteQuote(
+        bal,
+        { ...cond, savingsBps: 5_000n },
+        pool,
+      );
+      if (!routed.plan.ok || !routed.swap) throw new Error("plan");
+      const runners = buildRunners({
+        account: { address: OWNER } as never,
+        plan: routed.plan,
+        ceilings,
+        market: "MON",
+        side: "long",
+        notionalUsd: Number(routed.plan.orderNotional6) / 1e6,
+        leverageX: 1,
+        carry: { digest: "d", wentThroughOrderBook: null },
+        swapMinAusd6: routed.swap.minAusd6,
+        expectSavingsBps: 5_000n,
+      });
+      return runPlan(routed.plan.steps, runners, (_s, e) =>
+        String((e as Error).message),
+      );
+    })();
+    expect(r.ok).toBe(true);
+    expect(chain.swapCalls).toBe(1);
   });
 });
