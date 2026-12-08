@@ -12,7 +12,12 @@ import { formatMon } from "@/components/hunt/format";
 import { useAuthSlot } from "@/app/providers";
 import { signInAccount } from "@/lib/auth/passkey";
 import { publicClient } from "@/lib/cota/swap";
-import { AUSD_ABI, AUSD_ADDRESS, MIN_DEPOSIT_6DP } from "@/lib/cota/deposit";
+import {
+  AUSD_ABI,
+  AUSD_ADDRESS,
+  MIN_DEPOSIT_6DP,
+  explainDepositError,
+} from "@/lib/cota/deposit";
 import {
   ausdLabel,
   monLabel,
@@ -631,9 +636,13 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
               notionalUsd: Number(plan.orderNotional6) / 1e6,
               leverageX: ONE_CLICK.leverageX,
               carry,
+              minOrder6: MIN_FILLABLE_6DP,
               onStep: (step) => setRunning(step),
             });
             const r = await runPlan(plan.steps, runners, (step, err) => {
+              // The deposit has named reverts (account exists, short balance)
+              // worth saying in words; the rest keep the raw message.
+              if (step === "deposit") return explainDepositError(err, lang);
               const msg = String((err as { message?: string })?.message ?? err);
               return `${step}: ${msg}`;
             });

@@ -23,7 +23,7 @@ import { fundPerpl } from "./deposit";
 import { signAndAnchorCota } from "./sign";
 import { newBrowserNonce } from "./sign";
 import { cotaDigest, type CotaMessage } from "./typedData";
-import type { Plan, Step } from "./oneclick";
+import { orderNotionalAfterDeposit, type Plan, type Step } from "./oneclick";
 import type { Runners } from "./oneclick-run";
 
 /** The leash a one-click press signs when the hunter has none. */
@@ -42,6 +42,8 @@ export interface Carry {
   digest: string | null;
   /** True when leg 1 of the swap really crossed Kuru's book. */
   wentThroughOrderBook: boolean | null;
+  /** AUSD (6dp) the deposit step really posted. Set by the deposit step. */
+  depositedAusd6?: bigint;
 }
 
 export function buildRunners(args: {
@@ -53,6 +55,8 @@ export function buildRunners(args: {
   notionalUsd: number;
   leverageX: number;
   carry: Carry;
+  /** Smallest order Perpl fills; a shrunken order under it is not sent. */
+  minOrder6?: bigint;
   onStep?: (step: Step, detail?: string) => void;
 }): Runners {
   const { account, plan, ceilings, carry } = args;
@@ -72,6 +76,7 @@ export function buildRunners(args: {
     deposit: async () => {
       note("deposit");
       const r = await fundPerpl(account, plan.depositAusd6);
+      carry.depositedAusd6 = r.amount6dp;
       return r.txHash;
     },
 
@@ -133,6 +138,17 @@ export function buildRunners(args: {
       if (!carry.digest) {
         throw new Error("no leash to trade under");
       }
+      // Size the order for the collateral that actually arrived. When the
+      // deposit landed short the plan's figure would be refused for margin.
+      const notional6 =
+        carry.depositedAusd6 === undefined
+          ? null
+          : orderNotionalAfterDeposit(plan, carry.depositedAusd6);
+      if (notional6 !== null && args.minOrder6 && notional6 < args.minOrder6) {
+        throw new Error(
+          "The deposit landed short, so the order would be under Perpl's minimum. Your collateral is safe at Perpl; nothing was traded.",
+        );
+      }
       const res = await fetch("/api/cota/trade", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -140,7 +156,10 @@ export function buildRunners(args: {
           digest: carry.digest,
           market: args.market,
           side: args.side,
-          targetNotionalUsd: args.notionalUsd,
+          targetNotionalUsd:
+            notional6 !== null && notional6 < plan.orderNotional6
+              ? Number(notional6) / 1e6
+              : args.notionalUsd,
           leverageX: args.leverageX,
         }),
       });

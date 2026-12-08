@@ -414,6 +414,27 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   };
 }
 
+/**
+ * The order size once the deposit has actually landed.
+ *
+ * The plan sizes the order from the deposit it expects. A swap can land a few
+ * percent under its quote, so the deposit is capped at what the wallet holds
+ * (deposit.ts) and arrives short — and an order sized for the full amount is
+ * then refused for margin. Taking the shortfall out of the collateral and
+ * re-applying the same headroom gives the size Perpl will accept. Never larger
+ * than the plan's own figure, so a leash clamp still holds.
+ */
+export function orderNotionalAfterDeposit(
+  plan: Pick<Plan, "depositAusd6" | "tradeAusd6" | "orderNotional6">,
+  deposited6: bigint,
+): bigint {
+  if (deposited6 >= plan.depositAusd6) return plan.orderNotional6;
+  const have6 = plan.tradeAusd6 - (plan.depositAusd6 - deposited6);
+  const fundable6 =
+    have6 > 0n ? (have6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n : 0n;
+  return fundable6 < plan.orderNotional6 ? fundable6 : plan.orderNotional6;
+}
+
 /** MON, from wei, for a progress line. Two places is enough to walk toward. */
 export function monLabel(wei: bigint): string {
   const whole = wei / WEI;
