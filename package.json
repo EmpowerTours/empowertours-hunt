@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@category-labs/mera": "0.2.0",
+    "@hpke/core": "1.9.0",
     "@noble/curves": "^2.4.0",
     "@prisma/client": "^6.3.0",
     "@scure/bip32": "^1.7.0",
