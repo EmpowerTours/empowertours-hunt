@@ -21,7 +21,6 @@ import {
 import {
   ausdLabel,
   monLabel,
-  planOneClick,
   type Balances,
   type OneClick,
   type Step,
@@ -32,6 +31,12 @@ import {
   type RunResult,
 } from "@/lib/cota/oneclick-run";
 import { buildRunners, type Carry } from "@/lib/cota/oneclick-steps";
+import { quoteExecutableRoutes } from "@/lib/cota/ausd-route";
+import {
+  SWAP_SIZING_BPS,
+  planWithRouteQuote,
+  type SwapQuote,
+} from "@/lib/cota/route-plan";
 import { refusalText } from "@/lib/cota/denial-text";
 
 // ---------------------------------------------------------------------------
@@ -66,6 +71,13 @@ const T = {
     checking: "Revisando tus saldos…",
     loadFailed: "No pudimos leer tus saldos",
     noPrice: "No se pudo leer el precio de MON ahora mismo.",
+    noRouteQuote:
+      "No pudimos obtener un precio del cambio (Uniswap o la caja de Cota) ahora mismo. No cambiamos MON sin un precio real. Intenta de nuevo en un momento.",
+    swapExpect: "Recibirás ≈ {expected} AUSD por {mon} MON en {route}.",
+    swapMin:
+      "Mínimo tras el 1% de deslizamiento: {min} AUSD. Si el precio baja de eso, el cambio no se hace.",
+    routeV4: "Uniswap",
+    routeDesk: "la caja de Cota",
     retry: "Reintentar",
     short: "Te falta para empezar",
     shortNote:
@@ -126,6 +138,13 @@ const T = {
     checking: "Checking your balances…",
     loadFailed: "We could not read your balances",
     noPrice: "Could not read the MON price just now.",
+    noRouteQuote:
+      "Could not get a swap price (Uniswap or Cota's desk) just now. We will not swap MON without a real price. Try again in a moment.",
+    swapExpect: "You will get ≈ {expected} AUSD for {mon} MON on {route}.",
+    swapMin:
+      "Minimum after 1% slippage: {min} AUSD. If the price falls below that, the swap does not run.",
+    routeV4: "Uniswap",
+    routeDesk: "Cota's desk",
     retry: "Try again",
     short: "Not enough yet",
     shortNote:
@@ -228,6 +247,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
   const auth = useAuthSlot();
 
   const [plan, setPlan] = useState<OneClick | null>(null);
+  const [swapQuote, setSwapQuote] = useState<SwapQuote | null>(null);
   const [balances, setBalances] = useState<Balances | null>(null);
   // What is already open at Perpl, read through the hunter's own key — so
   // nobody has to go to app.perpl.xyz to find out what is holding margin.
@@ -328,8 +348,9 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       };
       setBalances(b);
       setPositions(accountRes?.account?.positions ?? []);
-      setPlan(
-        planOneClick(b, {
+      const routed = await planWithRouteQuote(
+        b,
+        {
           enrolled: Boolean(accountRes?.enrolled),
           hasLeash,
           monUsd,
@@ -349,12 +370,14 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
           minFillable6: MIN_FILLABLE_6DP,
           targetMonWei: pct === null ? null : (monWei * BigInt(pct)) / 100n,
           gasReserveWei: GAS_UNITS_WHOLE_FLOW * fee,
-          // Headroom for the swap's price: the desk's 1% fee, or the v4 pool's
-          // price impact (0.75% at 843 MON, 2026-10-31), plus movement. 2%
-          // keeps the deposit after it from coming up short.
-          slippageBps: 200n,
-        }),
+          // Overridden by planWithRouteQuote, which sizes the swap from the
+          // route's own quote; the perp price above only seeds it.
+          slippageBps: SWAP_SIZING_BPS,
+        },
+        (m) => quoteExecutableRoutes(address, m),
       );
+      setPlan(routed.plan);
+      setSwapQuote(routed.swap);
     } catch (err) {
       setFailed(String((err as { message?: string })?.message ?? err));
     }
@@ -411,6 +434,25 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         >
           {t.enrol}
         </a>
+      </Panel>
+    );
+  }
+
+  // No real swap price, no plan. Said out loud, with a retry: the panel never
+  // falls back to the perp price, which is what over-promised on 2026-12-07.
+  if (!plan.ok && plan.reason === "no_route_quote") {
+    return (
+      <Panel className="space-y-3" noTranslate>
+        <h2 className="text-ink text-lg font-semibold">{t.title}</h2>
+        <p className="text-ink-dim text-sm">{t.noRouteQuote}</p>
+        <Button
+          onClick={() => {
+            setFailed(null);
+            void load();
+          }}
+        >
+          {t.retry}
+        </Button>
       </Panel>
     );
   }
@@ -579,6 +621,25 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
             </li>
           ))}
         </ol>
+        {/* What the swap will pay, from the route's own quote, and the least it
+            will accept. Shown before the press so the number they agree to is
+            the one the swap is held to. */}
+        {swapQuote && (
+          <div className="text-ink-dim mt-2 space-y-0.5 text-xs">
+            <p>
+              {t.swapExpect
+                .replace("{expected}", ausdLabel(swapQuote.expectedAusd6))
+                .replace("{mon}", monLabel(swapQuote.monWei))
+                .replace(
+                  "{route}",
+                  swapQuote.route === "v4" ? t.routeV4 : t.routeDesk,
+                )}
+            </p>
+            <p className="text-ink-faint">
+              {t.swapMin.replace("{min}", ausdLabel(swapQuote.minAusd6))}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* ONE LINE STAYS VISIBLE; the rest folds away.
@@ -636,6 +697,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
               notionalUsd: Number(plan.orderNotional6) / 1e6,
               leverageX: ONE_CLICK.leverageX,
               carry,
+              swapMinAusd6: swapQuote?.minAusd6,
               minOrder6: MIN_FILLABLE_6DP,
               onStep: (step) => setRunning(step),
             });

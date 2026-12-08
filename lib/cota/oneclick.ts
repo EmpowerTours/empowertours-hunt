@@ -135,7 +135,7 @@ export interface Plan {
 
 export interface Blocked {
   ok: false;
-  reason: "not_enrolled" | "short" | "below_min_order";
+  reason: "not_enrolled" | "short" | "below_min_order" | "no_route_quote";
   /** Extra MON the wallet still needs. Zero for reasons that are not money. */
   shortfallMonWei: bigint;
   /** What the hunter has to work with now, for a progress line. */
