@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   opensAgainst,
   type PositionView,
@@ -41,11 +41,21 @@ import { refusalText } from "@/lib/cota/denial-text";
 import {
   MAX_SAVINGS_PCT,
   clampSavingsPct,
+  planKeyFor,
   reviveSavingsPct,
   savingsBpsFromPct,
   savingsKey,
 } from "@/lib/cota/savings";
 import { usePersistentJson } from "@/components/hooks/usePersistentJson";
+import { createLatest } from "@/lib/cota/latest";
+import {
+  clearPending,
+  readPending,
+  usablePending,
+  type PendingDeposit,
+} from "@/lib/cota/pending-deposit";
+import { planDepositRecovery } from "@/lib/cota/recovery";
+import { savingsControlVisible } from "@/lib/cota/screen";
 
 // ---------------------------------------------------------------------------
 // The one control on the Cota hub.
@@ -92,6 +102,16 @@ const T = {
     savingsNone:
       "Sin ahorro: todo el AUSD del cambio va a Perpl. El AUSD que ya tienes nunca se toca.",
     savingsApplies: "El ahorro se aplica cuando esta pulsación cambia MON.",
+    savingsShortHint:
+      "Un ahorro menor baja el MON que necesitas. Muévelo para ver el nuevo número.",
+    updating: "Actualizando el precio…",
+    pendingTitle: "Falta terminar el depósito",
+    pendingBody:
+      "Tu último cambio sí se hizo, pero el depósito en Perpl no. Hay {perpl} AUSD de ese cambio esperando en tu cartera. Esto los deposita sin cambiar MON otra vez. Tu ahorro se queda en tu cartera.",
+    pendingDo:
+      "depositar en Perpl los {perpl} AUSD que esperan (sin cambiar MON)",
+    pendingButton: "Terminar el depósito",
+    pendingForget: "Olvidar esto (el AUSD se queda en mi cartera)",
     savingsSplit: "≈ {savings} AUSD al ahorro, ≈ {perpl} AUSD a Perpl.",
     savingsSplitMin: "Con el precio mínimo: al menos {perpl} AUSD a Perpl.",
     retry: "Reintentar",
@@ -168,6 +188,15 @@ const T = {
     savingsNone:
       "No savings: all the AUSD from the swap goes to Perpl. AUSD you already hold is never touched.",
     savingsApplies: "Savings apply when this press swaps MON.",
+    savingsShortHint:
+      "A smaller savings share lowers the MON you need. Move it to see the new number.",
+    updating: "Updating the quote…",
+    pendingTitle: "A deposit is waiting to finish",
+    pendingBody:
+      "Your last swap went through, but the deposit to Perpl did not. {perpl} AUSD from that swap is waiting in your wallet. This deposits it without swapping MON again. Your savings stay in your wallet.",
+    pendingDo: "deposit the waiting {perpl} AUSD at Perpl (no new swap)",
+    pendingButton: "Finish the deposit",
+    pendingForget: "Forget this (the AUSD stays in my wallet)",
     savingsSplit: "≈ {savings} AUSD to savings, ≈ {perpl} AUSD to Perpl.",
     savingsSplitMin: "At the minimum price: at least {perpl} AUSD to Perpl.",
     retry: "Try again",
@@ -299,11 +328,25 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
   );
   const [draftPct, setDraftPct] = useState<number | null>(null);
   const savingsPct = savedPct;
+  // What the plan on screen was built for, and the guard that drops a slower,
+  // older load. A press only runs a plan made for the CURRENT settings.
+  const [planFor, setPlanFor] = useState<string | null>(null);
+  const latest = useRef(createLatest());
+  // A swap that landed whose deposit did not. See pending-deposit.ts.
+  const [pending, setPending] = useState<PendingDeposit | null>(null);
+  const settingsKey = planKeyFor(pct, savingsPct);
+  // Also stale while the slider is mid-drag: its number is not the plan's yet.
+  const stale =
+    planFor !== settingsKey || (draftPct !== null && draftPct !== savingsPct);
 
   const load = useCallback(async () => {
     if (auth.status !== "signed-in") return;
     const address = auth.walletAddress as `0x${string}` | null;
     if (!address) return;
+    // The newest load wins. A slower one still in flight when the settings
+    // change must not land afterwards and put an old plan back.
+    const token = latest.current.next();
+    const forKey = planKeyFor(pct, savingsPct);
     try {
       const pub = publicClient();
       // READ-ONLY, so no passkey ceremony. The address is already in the
@@ -345,7 +388,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         // Said out loud rather than returned silently: a bare `return` here
         // left the panel on "checking your balances" for as long as the page
         // stayed open, which is indistinguishable from the app being broken.
-        setFailed(t.noPrice);
+        if (latest.current.isCurrent(token)) setFailed(t.noPrice);
         return;
       }
 
@@ -367,7 +410,6 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
           (c.markets ?? []).includes(ONE_CLICK.market),
       ) as { digest: string; maxNotionalUsdE6: string } | undefined;
       const hasLeash = Boolean(live);
-      setLiveDigest(live?.digest ?? null);
 
       const b: Balances = {
         walletMonWei: monWei,
@@ -384,41 +426,59 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
           ),
         ),
       };
+      // A swap that landed whose deposit did not: finish THAT, never swap again.
+      // The record only counts while the wallet still holds that much AUSD; if
+      // it holds less the AUSD went elsewhere and what is left may be savings.
+      const rec = readPending(address);
+      const usable = usablePending(rec, ausd6);
+      if (rec && !usable) clearPending(address);
+
+      const conditions = {
+        enrolled: Boolean(accountRes?.enrolled),
+        hasLeash,
+        monUsd,
+        minDeposit6: MIN_DEPOSIT_6DP,
+        // NOT the deposit floor. Perpl publishes min_deposit_amount and
+        // min_account_open_amount, both $10 — those govern getting AUSD IN.
+        // Neither is a minimum balance required to trade, and nothing in
+        // their context publishes one. Using $10 here meant a hunter holding
+        // $5 of collateral was told to deposit another $10 before they could
+        // trade at all, when the only floor their order actually faces is the
+        // venue's fill minimum.
+        minTrade6: MIN_FILLABLE_6DP,
+        // The order has to fit under whichever leash governs it — the live
+        // one, or the one this press would sign.
+        leashMaxNotional6: live ? BigInt(live.maxNotionalUsdE6) : null,
+        oneClickNotional6: ONE_CLICK.maxNotionalUsdE6,
+        minFillable6: MIN_FILLABLE_6DP,
+        targetMonWei: pct === null ? null : (monWei * BigInt(pct)) / 100n,
+        gasReserveWei: GAS_UNITS_WHOLE_FLOW * fee,
+        // Overridden by planWithRouteQuote, which sizes the swap from the
+        // route's own quote; the perp price above only seeds it.
+        slippageBps: SWAP_SIZING_BPS,
+        savingsBps: savingsBpsFromPct(savingsPct),
+      };
+      const routed = usable
+        ? {
+            plan: planDepositRecovery(b, conditions, BigInt(usable.perplAusd6)),
+            swap: null,
+          }
+        : await planWithRouteQuote(b, conditions, (m) =>
+            quoteExecutableRoutes(address, m),
+          );
+      // Everything the screen shows is applied together, and only if no newer
+      // load has started since this one did.
+      if (!latest.current.isCurrent(token)) return;
+      setLiveDigest(live?.digest ?? null);
       setBalances(b);
       setPositions(accountRes?.account?.positions ?? []);
-      const routed = await planWithRouteQuote(
-        b,
-        {
-          enrolled: Boolean(accountRes?.enrolled),
-          hasLeash,
-          monUsd,
-          minDeposit6: MIN_DEPOSIT_6DP,
-          // NOT the deposit floor. Perpl publishes min_deposit_amount and
-          // min_account_open_amount, both $10 — those govern getting AUSD IN.
-          // Neither is a minimum balance required to trade, and nothing in
-          // their context publishes one. Using $10 here meant a hunter holding
-          // $5 of collateral was told to deposit another $10 before they could
-          // trade at all, when the only floor their order actually faces is the
-          // venue's fill minimum.
-          minTrade6: MIN_FILLABLE_6DP,
-          // The order has to fit under whichever leash governs it — the live
-          // one, or the one this press would sign.
-          leashMaxNotional6: live ? BigInt(live.maxNotionalUsdE6) : null,
-          oneClickNotional6: ONE_CLICK.maxNotionalUsdE6,
-          minFillable6: MIN_FILLABLE_6DP,
-          targetMonWei: pct === null ? null : (monWei * BigInt(pct)) / 100n,
-          gasReserveWei: GAS_UNITS_WHOLE_FLOW * fee,
-          // Overridden by planWithRouteQuote, which sizes the swap from the
-          // route's own quote; the perp price above only seeds it.
-          slippageBps: SWAP_SIZING_BPS,
-          savingsBps: savingsBpsFromPct(savingsPct),
-        },
-        (m) => quoteExecutableRoutes(address, m),
-      );
+      setPending(usable);
+      setPlanFor(forKey);
       setPlan(routed.plan);
       setSwapQuote(routed.swap);
     } catch (err) {
-      setFailed(String((err as { message?: string })?.message ?? err));
+      if (latest.current.isCurrent(token))
+        setFailed(String((err as { message?: string })?.message ?? err));
     }
   }, [auth.status, auth.walletAddress, pct, savingsPct]);
 
@@ -428,6 +488,57 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     const id = setTimeout(() => void load(), 0);
     return () => clearTimeout(id);
   }, [load]);
+
+  // The Savings slider. Used on the main screen AND on the "not enough yet"
+  // screen: a wallet that is short at the saved share has to be able to lower it
+  // from there, or the only way out would be a setting it can no longer reach.
+  const savingsControl = (showApplies: boolean) => (
+    <>
+      {/* SAVINGS. A share of the AUSD each swap delivers stays in the wallet.
+          The AUSD already there is never deposited, so this only ever grows. */}
+      <div>
+        <div className="flex items-baseline justify-between">
+          <p className="text-ink-dim text-xs tracking-wide uppercase">
+            {t.savingsTitle}
+          </p>
+          <span className="text-ink font-mono text-sm" translate="no">
+            {draftPct ?? savingsPct}%
+          </span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={MAX_SAVINGS_PCT}
+          step={1}
+          value={draftPct ?? savingsPct}
+          aria-label={t.savingsTitle}
+          disabled={busy}
+          onChange={(e) => setDraftPct(clampSavingsPct(Number(e.target.value)))}
+          onPointerUp={(e) => {
+            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
+            setDraftPct(null);
+          }}
+          onKeyUp={(e) => {
+            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
+            setDraftPct(null);
+          }}
+          onBlur={(e) => {
+            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
+            setDraftPct(null);
+          }}
+          className="accent-phosphor mt-1.5 w-full"
+        />
+        <p className="text-ink-faint mt-1 text-[11px]">
+          {savingsPct === 0
+            ? t.savingsNone
+            : t.savingsHelp.replace("{pct}", String(savingsPct))}
+        </p>
+        {showApplies && (
+          <p className="text-ink-faint text-[11px]">{t.savingsApplies}</p>
+        )}
+      </div>
+    </>
+  );
 
   if (auth.status !== "signed-in") {
     return (
@@ -507,6 +618,8 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
     );
   }
 
+  const showSavings = savingsControlVisible(plan, pending !== null);
+
   if (!plan.ok) {
     const pct =
       plan.needMonWei > 0n
@@ -541,6 +654,11 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
             />
           </div>
         </div>
+        {/* The need above includes the savings cut, so lowering it lowers the need. */}
+        {showSavings && savingsControl(false)}
+        {showSavings && (
+          <p className="text-ink-faint text-[11px]">{t.savingsShortHint}</p>
+        )}
         <Link
           href="/hunt"
           className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
@@ -569,7 +687,9 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
       plan.swapMonWei > 0n
         ? `${t.stepSwap} — ${formatMon(plan.swapMonWei)} MON`
         : t.stepSwap,
-    deposit: t.stepDeposit,
+    deposit: pending
+      ? t.pendingDo.replace("{perpl}", ausdLabel(BigInt(pending.perplAusd6)))
+      : t.stepDeposit,
     leash: t.stepLeash,
     trade: t.stepTrade,
   };
@@ -586,84 +706,68 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         <p className="text-ink-faint mt-1 text-xs">{t.lede}</p>
       </div>
 
+      {/* A swap that landed whose deposit did not. The press below finishes THAT
+          deposit and swaps nothing. */}
+      {pending && (
+        <Note tone="warn" title={t.pendingTitle}>
+          <span className="block">
+            {t.pendingBody.replace(
+              "{perpl}",
+              ausdLabel(BigInt(pending.perplAusd6)),
+            )}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (savingsAddress) clearPending(savingsAddress);
+              void load();
+            }}
+            className="text-ink-faint mt-2 text-[11px] underline"
+          >
+            {t.pendingForget}
+          </button>
+        </Note>
+      )}
+
       {/* HOW MUCH, and WHICH WAY. Both were decided for the hunter before: the
           amount by whatever the venue's floor happened to be, and the direction
           by a constant that only ever said long. Neither is a choice this code
           is in a position to make — one is their money and the other is their
           opinion about the price. */}
-      <div>
-        <p className="text-ink-dim text-xs tracking-wide uppercase">
-          {t.howMuch}
-        </p>
-        <div className="mt-1.5 grid grid-cols-4 gap-2">
-          {([5, 30, 80, 100] as const).map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => setPct(pct === n ? null : n)}
-              className={`min-h-11 rounded-xl border-2 font-mono text-sm ${
-                pct === n
-                  ? "border-phosphor text-phosphor"
-                  : "border-hull-line text-ink-dim"
-              }`}
-            >
-              {n === 100 ? t.all : `${n}%`}
-            </button>
-          ))}
-        </div>
-        <p className="text-ink-faint mt-1 text-[11px]">
-          {pct === null
-            ? t.pctNone
-            : t.pctOf.replace(
-                "{mon}",
-                monLabel((balances.walletMonWei * BigInt(pct)) / 100n),
-              )}
-        </p>
-      </div>
-
-      {/* SAVINGS. A share of the AUSD each swap delivers stays in the wallet.
-          The AUSD already there is never deposited, so this only ever grows. */}
-      <div>
-        <div className="flex items-baseline justify-between">
+      {!pending && (
+        <div>
           <p className="text-ink-dim text-xs tracking-wide uppercase">
-            {t.savingsTitle}
+            {t.howMuch}
           </p>
-          <span className="text-ink font-mono text-sm" translate="no">
-            {draftPct ?? savingsPct}%
-          </span>
+          <div className="mt-1.5 grid grid-cols-4 gap-2">
+            {([5, 30, 80, 100] as const).map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setPct(pct === n ? null : n)}
+                className={`min-h-11 rounded-xl border-2 font-mono text-sm ${
+                  pct === n
+                    ? "border-phosphor text-phosphor"
+                    : "border-hull-line text-ink-dim"
+                }`}
+              >
+                {n === 100 ? t.all : `${n}%`}
+              </button>
+            ))}
+          </div>
+          <p className="text-ink-faint mt-1 text-[11px]">
+            {pct === null
+              ? t.pctNone
+              : t.pctOf.replace(
+                  "{mon}",
+                  monLabel((balances.walletMonWei * BigInt(pct)) / 100n),
+                )}
+          </p>
         </div>
-        <input
-          type="range"
-          min={0}
-          max={MAX_SAVINGS_PCT}
-          step={1}
-          value={draftPct ?? savingsPct}
-          aria-label={t.savingsTitle}
-          disabled={busy}
-          onChange={(e) => setDraftPct(clampSavingsPct(Number(e.target.value)))}
-          onPointerUp={(e) => {
-            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
-            setDraftPct(null);
-          }}
-          onKeyUp={(e) => {
-            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
-            setDraftPct(null);
-          }}
-          onBlur={(e) => {
-            setSavedPct(clampSavingsPct(Number(e.currentTarget.value)));
-            setDraftPct(null);
-          }}
-          className="accent-phosphor mt-1.5 w-full"
-        />
-        <p className="text-ink-faint mt-1 text-[11px]">
-          {savingsPct === 0
-            ? t.savingsNone
-            : t.savingsHelp.replace("{pct}", String(savingsPct))}
-        </p>
-        {!swapQuote && (
-          <p className="text-ink-faint text-[11px]">{t.savingsApplies}</p>
-        )}
-      </div>
+      )}
+
+      {showSavings && savingsControl(!swapQuote)}
 
       <div>
         <p className="text-ink-dim text-xs tracking-wide uppercase">
@@ -769,6 +873,8 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
 
       <Button
         onClick={async () => {
+          // Never run a plan made for a previous setting.
+          if (stale) return;
           setBusy(true);
           setResult(null);
           try {
@@ -794,6 +900,12 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
               leverageX: ONE_CLICK.leverageX,
               carry,
               swapMinAusd6: swapQuote?.minAusd6,
+              // Refuse, before anything is sent, a plan quoted for another
+              // savings value than the one on screen now.
+              expectSavingsBps: pending
+                ? undefined
+                : savingsBpsFromPct(savingsPct),
+              pending,
               minOrder6: MIN_FILLABLE_6DP,
               onStep: (step) => setRunning(step),
             });
@@ -805,7 +917,9 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
               return `${step}: ${msg}`;
             });
             setResult(r);
-            if (r.ok) await load();
+            // Always reload. After a failed deposit this is what turns the next
+            // screen into "finish the deposit" instead of a fresh swap.
+            await load();
           } catch (err) {
             setFailed(String((err as { message?: string })?.message ?? err));
           } finally {
@@ -816,7 +930,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
         // Adding to a long is fine; opening against it, or sizing with open
         // positions nobody could price, is not. The server refuses both too,
         // but by then the swap and deposit would already have moved the money.
-        disabled={busy || blocked}
+        disabled={busy || blocked || stale}
       >
         {busy
           ? `${t.working}${running ? ` (${label[running]})` : ""}`
@@ -824,7 +938,9 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
             ? lang === "es"
               ? "No se puede abrir ahora"
               : "Can't open right now"
-            : `${t.ready} $${ausdLabel(plan.orderNotional6)}`}
+            : stale
+              ? t.updating
+              : `${pending ? t.pendingButton : t.ready} $${ausdLabel(plan.orderNotional6)}`}
       </Button>
 
       {/* A partial run says where the money actually is. "Something went wrong"

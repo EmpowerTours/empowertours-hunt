@@ -122,7 +122,7 @@ describe("one-click trade after a short deposit", () => {
     const carry: Carry = {
       digest: "d",
       wentThroughOrderBook: null,
-      receivedAusd6: 11_519_903n,
+      perplPart6: 11_519_903n,
     };
     const r = runners(plan(), carry);
     await r.deposit();
@@ -139,7 +139,7 @@ describe("one-click trade after a short deposit", () => {
     const carry: Carry = {
       digest: "d",
       wentThroughOrderBook: null,
-      receivedAusd6: 12_078_927n,
+      perplPart6: 12_078_927n,
     };
     const r = runners(plan(), carry);
     await r.deposit();
@@ -160,7 +160,7 @@ describe("one-click trade after a short deposit", () => {
     const carry: Carry = {
       digest: "d",
       wentThroughOrderBook: null,
-      receivedAusd6: 11_519_903n,
+      perplPart6: 11_519_903n,
     };
     const r = runners(plan(), carry, 100_000_000n);
     await r.deposit();
