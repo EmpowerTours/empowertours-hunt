@@ -1,3 +1,4 @@
+import { addCapUsd } from "@/lib/cota/add-loss";
 import {
   addLossUsd,
   describePositions,
@@ -203,7 +204,7 @@ export async function POST(req: Request) {
     }
     if (addLoss > 0 && venueAccount) {
       const freeUsd = (venueAccount.balance - venueAccount.locked) / 1e6;
-      const capUsd = (freeUsd - addLoss * 1.1 - 0.25) * leverageX;
+      const capUsd = addCapUsd(freeUsd, addLoss, leverageX);
       if (capUsd <= 0) {
         return NextResponse.json({
           allowed: false,

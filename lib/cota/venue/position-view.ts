@@ -93,3 +93,29 @@ export function addLossUsd(
   }
   return loss;
 }
+
+/**
+ * The loss an add must collateralize, 6dp, priced for a SCREEN to plan with.
+ *
+ * Priced at whichever of the mark and the ask hurts the position more, so a
+ * price that has moved against it by the time the route re-reads the mark does
+ * not leave the order a cent too big. Null when the position cannot be priced,
+ * in which case the route refuses and so should the screen.
+ */
+export function addLoss6For(
+  positions: readonly PositionView[],
+  market: string,
+  side: "long" | "short",
+  prices: { markUsd: number | null; askUsd: number },
+): bigint | null {
+  const candidates = [prices.markUsd, prices.askUsd].filter(
+    (p): p is number => typeof p === "number" && p > 0,
+  );
+  if (candidates.length === 0) return null;
+  const px =
+    side === "long" ? Math.min(...candidates) : Math.max(...candidates);
+  const loss = addLossUsd(positions, market, side, px);
+  if (loss === null) return null;
+  // Ceil, so rounding never shaves the loss.
+  return BigInt(Math.ceil(loss * 1e6));
+}

@@ -27,6 +27,7 @@
 // caller estimates it and passes it in.
 // ---------------------------------------------------------------------------
 
+import { addLossReserve6 } from "./add-loss";
 import { grossForDeposit } from "./savings";
 
 /** What a single press will actually do, in order. */
@@ -116,6 +117,17 @@ export interface Conditions {
    * still covers the deposit, even at the swap's minimum. See savings.ts.
    */
   savingsBps?: bigint;
+  /**
+   * Unrealized price loss, 6dp, on the open position this order would add to
+   * (same market, same side). Omitted or zero when there is none or it is in
+   * profit.
+   *
+   * Perpl makes an add collateralize that loss out of FREE balance, so the
+   * order cannot be sized from free balance alone. On 2026-12-08 a MON long
+   * $19.24 down held $20.23 free and was offered "Invest $19.72"; the trade
+   * route refused it, after the leash was signed. See add-loss.ts.
+   */
+  addLoss6?: bigint;
 }
 
 export interface Plan {
@@ -150,11 +162,36 @@ export interface Plan {
    * own order refused by the hunter's own ceiling.
    */
   orderNotional6: bigint;
+  /**
+   * Collateral held back for the open position's loss, 6dp. Zero when the
+   * order adds to nothing that is losing. Kept so the order can be re-sized
+   * the same way if the deposit lands short.
+   */
+  addLossReserve6: bigint;
+}
+
+/** Why an add to a losing position cannot be placed, in numbers. */
+export interface AddLossBlock {
+  /** Collateral that will back the trade once the steps have run, 6dp. */
+  free6: bigint;
+  /** The position's unrealized loss, 6dp. */
+  loss6: bigint;
+  /** The biggest add the collateral supports after the loss, 6dp. May be 0. */
+  maxAdd6: bigint;
+  /** The collateral that WOULD support the smallest fillable add, 6dp. */
+  needFree6: bigint;
 }
 
 export interface Blocked {
   ok: false;
-  reason: "not_enrolled" | "short" | "below_min_order" | "no_route_quote";
+  reason:
+    | "not_enrolled"
+    | "short"
+    | "below_min_order"
+    | "no_route_quote"
+    | "add_loss";
+  /** Set when reason is "add_loss". */
+  addLoss?: AddLossBlock;
   /** Extra MON the wallet still needs. Zero for reasons that are not money. */
   shortfallMonWei: bigint;
   /** What the hunter has to work with now, for a progress line. */
@@ -402,7 +439,14 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   // 250 bps = the 1% band + the venue's highest published taker fee (345 per
   // 1e6 at most 0.345%, measured ~9 bps) + room for the mark to move between
   // the quote and the fill. The unused collateral stays the hunter's at Perpl.
-  const fundable6 = (tradeAusd6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n;
+  //
+  // AND NEVER THE LOSS EITHER. An add to a position that is under water must
+  // collateralize the loss out of this same balance first (add-loss.ts), so the
+  // loss comes off before the headroom does.
+  const addLoss6 = c.addLoss6 ?? 0n;
+  const reserve6 = addLossReserve6(addLoss6);
+  const afterLoss6 = tradeAusd6 > reserve6 ? tradeAusd6 - reserve6 : 0n;
+  const fundable6 = (afterLoss6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n;
 
   // The order sits under whichever leash will govern it: the live one, or the
   // one this press is about to sign. Clamping rather than refusing, because a
@@ -410,6 +454,34 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   // — they just cannot put all of it to work under the limits they set.
   const ceiling = c.leashMaxNotional6 ?? c.oneClickNotional6;
   const orderNotional6 = fundable6 < ceiling ? fundable6 : ceiling;
+
+  // The loss, not the leash or the venue's floor, is what leaves too little to
+  // trade: the same collateral without it would have filled. Said as its own
+  // reason, with the numbers, because the way out is different — more
+  // collateral, or fewer MON at risk — and "below the minimum" points at the
+  // leash. Checked before the plain minimum so the hunter is told the cause.
+  if (reserve6 > 0n && orderNotional6 < c.minFillable6) {
+    const noLoss6 = (tradeAusd6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n;
+    if ((noLoss6 < ceiling ? noLoss6 : ceiling) >= c.minFillable6) {
+      // Smallest collateral whose order, after headroom, reaches the floor.
+      const floorFund6 =
+        (c.minFillable6 * 10_000n + (10_000n - ORDER_HEADROOM_BPS) - 1n) /
+        (10_000n - ORDER_HEADROOM_BPS);
+      return {
+        ok: false,
+        reason: "add_loss",
+        shortfallMonWei: 0n,
+        haveMonWei: b.walletMonWei,
+        needMonWei: needMonWei,
+        addLoss: {
+          free6: tradeAusd6,
+          loss6: addLoss6,
+          maxAdd6: orderNotional6,
+          needFree6: reserve6 + floorFund6,
+        },
+      };
+    }
+  }
 
   // A clamp can land under the venue's fill floor, and an order below it does
   // not fill small — it fails. Better to say so now than after the money has
@@ -437,6 +509,7 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
     tradeAusd6,
     orderNotional6,
     chosenTooSmall,
+    addLossReserve6: reserve6,
   };
 }
 
@@ -451,11 +524,16 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
  * than the plan's own figure, so a leash clamp still holds.
  */
 export function orderNotionalAfterDeposit(
-  plan: Pick<Plan, "depositAusd6" | "tradeAusd6" | "orderNotional6">,
+  plan: Pick<Plan, "depositAusd6" | "tradeAusd6" | "orderNotional6"> &
+    Partial<Pick<Plan, "addLossReserve6">>,
   deposited6: bigint,
 ): bigint {
   if (deposited6 >= plan.depositAusd6) return plan.orderNotional6;
-  const have6 = plan.tradeAusd6 - (plan.depositAusd6 - deposited6);
+  // The open position's loss comes off first, as in the plan itself.
+  const have6 =
+    plan.tradeAusd6 -
+    (plan.depositAusd6 - deposited6) -
+    (plan.addLossReserve6 ?? 0n);
   const fundable6 =
     have6 > 0n ? (have6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n : 0n;
   return fundable6 < plan.orderNotional6 ? fundable6 : plan.orderNotional6;
