@@ -20,6 +20,11 @@ import {
   revertName,
   type FundClients,
 } from "@/lib/cota/deposit";
+import {
+  ORDER_HEADROOM_BPS,
+  orderNotionalAfterDeposit,
+  type Plan,
+} from "@/lib/cota/oneclick";
 
 const RPC = process.env.FORK_RPC_URL;
 const d = RPC ? describe : describe.skip;
@@ -172,6 +177,32 @@ d("Perpl deposit on a fork of Monad mainnet", () => {
         args: [h.address, PERPL_EXCHANGE_ADDRESS],
       }),
     ).toBe(0n);
+  });
+
+  it("order size after a short deposit fits the collateral really at the venue", async () => {
+    // Existing account with 5 AUSD, plan expects +12.078927, wallet has 11.519903.
+    const h = await freshHunter(10_000_000n);
+    await fundPerpl(h.account, 10_000_000n, h.clients);
+    const haveAtVenue = await venueBalance(h.address);
+    await giveAusd(h.address, 11_519_903n);
+    const planned = 12_078_927n;
+    const tradeAusd6 = haveAtVenue + planned;
+    const plan = {
+      depositAusd6: planned,
+      tradeAusd6,
+      orderNotional6: (tradeAusd6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n,
+    } as Plan;
+
+    const r = await fundPerpl(h.account, planned, h.clients);
+    const atVenue = await venueBalance(h.address);
+    expect(atVenue).toBe(haveAtVenue + r.amount6dp);
+
+    const sized = orderNotionalAfterDeposit(plan, r.amount6dp);
+    // The unshrunk order would not fit; the shrunk one keeps the headroom.
+    expect(plan.orderNotional6).toBeGreaterThan(
+      (atVenue * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n,
+    );
+    expect(sized).toBe((atVenue * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n);
   });
 
   it("the original revert now decodes by name", async () => {

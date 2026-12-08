@@ -636,6 +636,7 @@ export function OneClickPanel({ lang }: { lang: Lang }) {
               notionalUsd: Number(plan.orderNotional6) / 1e6,
               leverageX: ONE_CLICK.leverageX,
               carry,
+              minOrder6: MIN_FILLABLE_6DP,
               onStep: (step) => setRunning(step),
             });
             const r = await runPlan(plan.steps, runners, (step, err) => {
