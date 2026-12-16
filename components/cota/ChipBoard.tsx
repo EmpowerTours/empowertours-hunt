@@ -81,7 +81,7 @@ const T = {
       </>,
       <>
         Se califica con un <b>índice que mezcla varias casas de cambio</b> al
-        cierre, no con una sola operación de Perpl.
+        cierre, no con una sola operación de Hyperliquid.
       </>,
       <>
         <b>No hay momios que vencer.</b> Copiar el reparto base da exactamente
@@ -189,7 +189,7 @@ const T = {
       </>,
       <>
         Scored on a <b>blended index of several exchanges</b> at the close, not
-        one Perpl trade.
+        one Hyperliquid trade.
       </>,
       <>
         <b>No odds to beat.</b> Copying the default spread scores exactly 0; you
@@ -273,7 +273,7 @@ const T = {
 const VOID_ES: Record<string, string> = {
   price_unavailable: "No hubo precio del índice",
   composite_venues: "Muy pocas casas con precio fresco",
-  perpl_stale: "El precio de Perpl estaba viejo",
+  hyperliquid_stale: "El precio de Hyperliquid estaba viejo",
   divergence: "El precio se alejó demasiado del índice",
   sigma_warmup: "Calentando: faltan precios para medir σ",
   missed_close: "El cierre no se registró a tiempo",
@@ -281,7 +281,7 @@ const VOID_ES: Record<string, string> = {
 const VOID_EN: Record<string, string> = {
   price_unavailable: "No index price",
   composite_venues: "Too few exchanges with a fresh price",
-  perpl_stale: "Perpl's price was stale",
+  hyperliquid_stale: "Hyperliquid's price was stale",
   divergence: "The price strayed too far from the index",
   sigma_warmup: "Warming up: not enough prices to size the bands",
   missed_close: "The close was not recorded in time",

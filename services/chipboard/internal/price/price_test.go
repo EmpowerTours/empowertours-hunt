@@ -10,7 +10,7 @@ const t0 = int64(1_800_000_000_000)
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 // book with four venues trading every 500 ms around 100000 with fixed offsets
-// to Binance, a Perpl tape 3 bps under, and a mark; sampled every second so the
+// to Binance, a Hyperliquid tape 3 bps under, and a mark; sampled every second so the
 // rolling medians are settled. Ends at t0.
 func settledBook(cfg Config) *Book {
 	b := NewBook(cfg)
@@ -19,8 +19,8 @@ func settledBook(cfg Config) *Book {
 		for v, o := range offs {
 			b.Add(v, t, 100000+o)
 		}
-		b.Add(Perpl, t, 99970)
-		b.Add(PerplMark, t, 99975)
+		b.Add(Hyperliquid, t, 99970)
+		b.Add(HyperliquidMark, t, 99975)
 		if t%1000 == 0 {
 			b.Sample(t)
 		}
@@ -150,7 +150,7 @@ func TestCompositeStaleVenues(t *testing.T) {
 func TestSnapshotAllFourCandidates(t *testing.T) {
 	b := settledBook(DefaultConfig())
 	s := b.Snapshot(t0)
-	want := map[string]float64{RulePerplLast: 99970, RulePerplTwap30: 99970, RulePerplMark: 99975, RuleComposite: 100000}
+	want := map[string]float64{RuleHyperliquidLast: 99970, RuleHyperliquidTwap30: 99970, RuleHyperliquidMark: 99975, RuleComposite: 100000}
 	for rule, w := range want {
 		if p := s.Prices[rule]; p == nil || !near(*p, w) {
 			t.Errorf("%s = %v, want %v", rule, p, w)
@@ -159,7 +159,7 @@ func TestSnapshotAllFourCandidates(t *testing.T) {
 	if s.TradeAgeMs != 0 || s.MarkAgeMs != 0 {
 		t.Errorf("ages %d %d", s.TradeAgeMs, s.MarkAgeMs)
 	}
-	if !near(s.BasisBps[RulePerplLast], -3) || !near(s.BasisBps[RulePerplMark], -2.5) {
+	if !near(s.BasisBps[RuleHyperliquidLast], -3) || !near(s.BasisBps[RuleHyperliquidMark], -2.5) {
 		t.Errorf("basis %v", s.BasisBps)
 	}
 	for rule, d := range s.DevBps {
@@ -183,9 +183,9 @@ func TestVoidRules(t *testing.T) {
 		for _, v := range RefVenues {
 			b.Add(v, t0, 100000)
 		}
-		for _, rule := range []string{RulePerplLast, RulePerplTwap30, RulePerplMark} {
+		for _, rule := range []string{RuleHyperliquidLast, RuleHyperliquidTwap30, RuleHyperliquidMark} {
 			if _, void := b.Judge(rule, b.Snapshot(t0)); void != VoidUnavailable {
-				t.Errorf("%s with no Perpl data: %q", rule, void)
+				t.Errorf("%s with no Hyperliquid data: %q", rule, void)
 			}
 		}
 		if _, void := b.Judge(RuleComposite, b.Snapshot(t0)); void != "" {
@@ -196,8 +196,8 @@ func TestVoidRules(t *testing.T) {
 	t.Run("fewer than 2 fresh venues", func(t *testing.T) {
 		for _, rule := range Rules {
 			b := settledBook(cfg)
-			b.Add(Perpl, t0+6000, 99970)
-			b.Add(PerplMark, t0+6000, 99975)
+			b.Add(Hyperliquid, t0+6000, 99970)
+			b.Add(HyperliquidMark, t0+6000, 99975)
 			b.Add(Binance, t0+6000, 100000) // the other three stopped at t0
 			if _, void := b.Judge(rule, b.Snapshot(t0+6000)); void != VoidVenues {
 				t.Errorf("%s with one venue: %q", rule, void)
@@ -205,35 +205,35 @@ func TestVoidRules(t *testing.T) {
 		}
 	})
 
-	t.Run("perpl last trade too old", func(t *testing.T) {
+	t.Run("hyperliquid last trade too old", func(t *testing.T) {
 		b := settledBook(cfg)
 		keepVenues := func(at int64) {
 			for v, o := range map[Source]float64{Binance: 0, OKX: -20, Bybit: -15, Coinbase: 30} {
 				b.Add(v, at, 100000+o)
 			}
-			b.Add(PerplMark, at, 99975)
+			b.Add(HyperliquidMark, at, 99975)
 		}
 		keepVenues(t0 + 30_000)
-		for _, rule := range []string{RulePerplLast, RulePerplTwap30} {
+		for _, rule := range []string{RuleHyperliquidLast, RuleHyperliquidTwap30} {
 			if _, void := b.Judge(rule, b.Snapshot(t0+30_000)); void != "" {
 				t.Errorf("%s at exactly 30 s old: %q", rule, void)
 			}
 		}
 		keepVenues(t0 + 30_001)
-		for _, rule := range []string{RulePerplLast, RulePerplTwap30} {
-			if _, void := b.Judge(rule, b.Snapshot(t0+30_001)); void != VoidPerplStale {
+		for _, rule := range []string{RuleHyperliquidLast, RuleHyperliquidTwap30} {
+			if _, void := b.Judge(rule, b.Snapshot(t0+30_001)); void != VoidHyperliquidStale {
 				t.Errorf("%s at 30.001 s old: %q", rule, void)
 			}
 		}
-		// The mark is still fresh, and the composite does not care about Perpl.
-		for _, rule := range []string{RulePerplMark, RuleComposite} {
+		// The mark is still fresh, and the composite does not care about Hyperliquid.
+		for _, rule := range []string{RuleHyperliquidMark, RuleComposite} {
 			if _, void := b.Judge(rule, b.Snapshot(t0+30_001)); void != "" {
-				t.Errorf("%s voided by a stale Perpl trade: %q", rule, void)
+				t.Errorf("%s voided by a stale Hyperliquid trade: %q", rule, void)
 			}
 		}
 		// A threshold from the environment is honoured.
-		b.Cfg.PerplStaleMs = 60_000
-		if _, void := b.Judge(RulePerplLast, b.Snapshot(t0+30_001)); void != "" {
+		b.Cfg.HyperliquidStaleMs = 60_000
+		if _, void := b.Judge(RuleHyperliquidLast, b.Snapshot(t0+30_001)); void != "" {
 			t.Errorf("60 s threshold: %q", void)
 		}
 	})
@@ -243,8 +243,8 @@ func TestVoidRules(t *testing.T) {
 		for _, v := range RefVenues {
 			b.Add(v, t0+31_000, 100000+b.Offsets()[v])
 		}
-		b.Add(Perpl, t0+31_000, 99970)
-		if _, void := b.Judge(RulePerplMark, b.Snapshot(t0+31_000)); void != VoidPerplStale {
+		b.Add(Hyperliquid, t0+31_000, 99970)
+		if _, void := b.Judge(RuleHyperliquidMark, b.Snapshot(t0+31_000)); void != VoidHyperliquidStale {
 			t.Errorf("31 s old mark: %q", void)
 		}
 	})
@@ -252,27 +252,27 @@ func TestVoidRules(t *testing.T) {
 	t.Run("divergence from the composite", func(t *testing.T) {
 		// Usual discount is -3 bps. 8 bps beyond that is about $80 at 100000.
 		b := settledBook(cfg)
-		b.Add(Perpl, t0+100, 99970+79) // +7.9 bps: inside
-		if _, void := b.Judge(RulePerplLast, b.Snapshot(t0+100)); void != "" {
+		b.Add(Hyperliquid, t0+100, 99970+79) // +7.9 bps: inside
+		if _, void := b.Judge(RuleHyperliquidLast, b.Snapshot(t0+100)); void != "" {
 			t.Errorf("7.9 bps: %q", void)
 		}
-		b.Add(Perpl, t0+200, 99970+81) // +8.1 bps: out
+		b.Add(Hyperliquid, t0+200, 99970+81) // +8.1 bps: out
 		s := b.Snapshot(t0 + 200)
-		if _, void := b.Judge(RulePerplLast, s); void != VoidDivergence {
+		if _, void := b.Judge(RuleHyperliquidLast, s); void != VoidDivergence {
 			t.Errorf("8.1 bps: %q (dev %v)", void, s.DevBps)
 		}
 		// The same print barely moves a 30 s TWAP, and never touches mark or composite.
-		for _, rule := range []string{RulePerplTwap30, RulePerplMark, RuleComposite} {
+		for _, rule := range []string{RuleHyperliquidTwap30, RuleHyperliquidMark, RuleComposite} {
 			if _, void := b.Judge(rule, s); void != "" {
-				t.Errorf("%s voided by one Perpl print: %q", rule, void)
+				t.Errorf("%s voided by one Hyperliquid print: %q", rule, void)
 			}
 		}
-		b.Add(PerplMark, t0+300, 99975-90)
-		if _, void := b.Judge(RulePerplMark, b.Snapshot(t0+300)); void != VoidDivergence {
+		b.Add(HyperliquidMark, t0+300, 99975-90)
+		if _, void := b.Judge(RuleHyperliquidMark, b.Snapshot(t0+300)); void != VoidDivergence {
 			t.Errorf("mark 9 bps off: %q", void)
 		}
 		b.Cfg.DivergenceBps = 20
-		if _, void := b.Judge(RulePerplLast, b.Snapshot(t0+200)); void != "" {
+		if _, void := b.Judge(RuleHyperliquidLast, b.Snapshot(t0+200)); void != "" {
 			t.Errorf("20 bps threshold: %q", void)
 		}
 	})

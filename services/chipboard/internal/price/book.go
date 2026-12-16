@@ -9,35 +9,35 @@ import (
 
 // Settlement rules, selected by SETTLE_PRICE.
 const (
-	RulePerplLast   = "perpl_last"
-	RulePerplTwap30 = "perpl_twap30"
-	RulePerplMark   = "perpl_mark"
-	RuleComposite   = "composite"
+	RuleHyperliquidLast   = "hyperliquid_last"
+	RuleHyperliquidTwap30 = "hyperliquid_twap30"
+	RuleHyperliquidMark   = "hyperliquid_mark"
+	RuleComposite         = "composite"
 )
 
 // Rules lists every candidate; all four are computed and logged at each close.
-var Rules = []string{RulePerplLast, RulePerplTwap30, RulePerplMark, RuleComposite}
+var Rules = []string{RuleHyperliquidLast, RuleHyperliquidTwap30, RuleHyperliquidMark, RuleComposite}
 
 // Void reasons.
 const (
-	VoidUnavailable = "price_unavailable"
-	VoidVenues      = "composite_venues"
-	VoidPerplStale  = "perpl_stale"
-	VoidDivergence  = "divergence"
+	VoidUnavailable      = "price_unavailable"
+	VoidVenues           = "composite_venues"
+	VoidHyperliquidStale = "hyperliquid_stale"
+	VoidDivergence       = "divergence"
 )
 
 // Config holds the void thresholds.
 type Config struct {
-	FreshMs       int64   // a reference venue counts if its last trade is at most this old (5000)
-	MinVenues     int     // fresh venues the composite needs (2)
-	PerplStaleMs  int64   // VOID_PERPL_STALE_S
-	DivergenceBps float64 // VOID_DIVERGENCE_BPS
-	TwapMs        int64   // 30000
-	RollN         int     // 1-second samples behind each rolling median (600 = 10 min)
+	FreshMs            int64   // a reference venue counts if its last trade is at most this old (5000)
+	MinVenues          int     // fresh venues the composite needs (2)
+	HyperliquidStaleMs int64   // VOID_HYPERLIQUID_STALE_S
+	DivergenceBps      float64 // VOID_DIVERGENCE_BPS
+	TwapMs             int64   // 30000
+	RollN              int     // 1-second samples behind each rolling median (600 = 10 min)
 }
 
 func DefaultConfig() Config {
-	return Config{FreshMs: 5000, MinVenues: 2, PerplStaleMs: 30_000, DivergenceBps: 8, TwapMs: 30_000, RollN: 600}
+	return Config{FreshMs: 5000, MinVenues: 2, HyperliquidStaleMs: 30_000, DivergenceBps: 8, TwapMs: 30_000, RollN: 600}
 }
 
 // Settler is the pluggable settlement price: the price that closes a round at
@@ -48,14 +48,14 @@ type Settler interface {
 }
 
 // Book holds the tapes and the two slow-moving corrections: each venue's
-// usual offset to Binance, and Perpl's usual discount to the composite.
+// usual offset to Binance, and Hyperliquid's usual discount to the composite.
 type Book struct {
 	Cfg   Config
 	tapes map[Source]*Tape
 
 	mu      sync.Mutex
 	offsets map[Source]*rollMedian // venue - binance, $
-	basis   map[string]*rollMedian // (perpl rule - composite) / composite, bps
+	basis   map[string]*rollMedian // (Hyperliquid rule - composite) / composite, bps
 }
 
 func NewBook(cfg Config) *Book {
@@ -99,7 +99,7 @@ func (b *Book) offset(src Source) float64 {
 	return b.offsets[src].median()
 }
 
-// Basis is Perpl's usual discount (bps) to the composite under a Perpl rule.
+// Basis is Hyperliquid's usual discount (bps) to the composite under a Hyperliquid rule.
 func (b *Book) Basis(rule string) float64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -145,26 +145,26 @@ func (b *Book) compositeAt(t int64) (price float64, n int) {
 
 /* ---- the four settlement rules ---- */
 
-type perplLast struct{ b *Book }
+type hyperliquidLast struct{ b *Book }
 
-func (perplLast) Rule() string { return RulePerplLast }
-func (s perplLast) CloseAt(t int64) (float64, bool) {
-	p, ok := s.b.tapes[Perpl].At(t)
+func (hyperliquidLast) Rule() string { return RuleHyperliquidLast }
+func (s hyperliquidLast) CloseAt(t int64) (float64, bool) {
+	p, ok := s.b.tapes[Hyperliquid].At(t)
 	return p.P, ok
 }
 
-type perplTwap30 struct{ b *Book }
+type hyperliquidTwap30 struct{ b *Book }
 
-func (perplTwap30) Rule() string { return RulePerplTwap30 }
-func (s perplTwap30) CloseAt(t int64) (float64, bool) {
-	return s.b.tapes[Perpl].TWAP(t-s.b.Cfg.TwapMs, t)
+func (hyperliquidTwap30) Rule() string { return RuleHyperliquidTwap30 }
+func (s hyperliquidTwap30) CloseAt(t int64) (float64, bool) {
+	return s.b.tapes[Hyperliquid].TWAP(t-s.b.Cfg.TwapMs, t)
 }
 
-type perplMark struct{ b *Book }
+type hyperliquidMark struct{ b *Book }
 
-func (perplMark) Rule() string { return RulePerplMark }
-func (s perplMark) CloseAt(t int64) (float64, bool) {
-	p, ok := s.b.tapes[PerplMark].At(t)
+func (hyperliquidMark) Rule() string { return RuleHyperliquidMark }
+func (s hyperliquidMark) CloseAt(t int64) (float64, bool) {
+	p, ok := s.b.tapes[HyperliquidMark].At(t)
 	return p.P, ok
 }
 
@@ -179,12 +179,12 @@ func (s composite) CloseAt(t int64) (float64, bool) {
 // Settler returns the implementation for a rule name.
 func (b *Book) Settler(rule string) (Settler, error) {
 	switch rule {
-	case RulePerplLast:
-		return perplLast{b}, nil
-	case RulePerplTwap30:
-		return perplTwap30{b}, nil
-	case RulePerplMark:
-		return perplMark{b}, nil
+	case RuleHyperliquidLast:
+		return hyperliquidLast{b}, nil
+	case RuleHyperliquidTwap30:
+		return hyperliquidTwap30{b}, nil
+	case RuleHyperliquidMark:
+		return hyperliquidMark{b}, nil
 	case RuleComposite:
 		return composite{b}, nil
 	}
@@ -195,13 +195,13 @@ func (b *Book) Settler(rule string) (Settler, error) {
 // and the facts the void rules look at. It is what gets logged.
 type Snapshot struct {
 	T           int64               `json:"t"`
-	Prices      map[string]*float64 `json:"prices"`             // rule -> price, null when unavailable
-	FreshVenues int                 `json:"freshVenues"`        // reference venues with a trade in the last FreshMs
-	Venues      map[Source]float64  `json:"venues,omitempty"`   // raw last trade of each fresh venue
-	TradeAgeMs  int64               `json:"perplTradeAgeMs"`    // -1: Perpl has not traded
-	MarkAgeMs   int64               `json:"perplMarkAgeMs"`     // -1: no mark yet
-	BasisBps    map[string]float64  `json:"basisBps,omitempty"` // Perpl's usual discount per Perpl rule
-	DevBps      map[string]float64  `json:"devBps,omitempty"`   // each Perpl rule vs composite, after the usual discount
+	Prices      map[string]*float64 `json:"prices"`                // rule -> price, null when unavailable
+	FreshVenues int                 `json:"freshVenues"`           // reference venues with a trade in the last FreshMs
+	Venues      map[Source]float64  `json:"venues,omitempty"`      // raw last trade of each fresh venue
+	TradeAgeMs  int64               `json:"hyperliquidTradeAgeMs"` // -1: Hyperliquid has not traded
+	MarkAgeMs   int64               `json:"hyperliquidMarkAgeMs"`  // -1: no mark yet
+	BasisBps    map[string]float64  `json:"basisBps,omitempty"`    // Hyperliquid's usual discount per Hyperliquid rule
+	DevBps      map[string]float64  `json:"devBps,omitempty"`      // each Hyperliquid rule vs composite, after the usual discount
 }
 
 // Snapshot computes all four candidates at t.
@@ -222,10 +222,10 @@ func (b *Book) Snapshot(t int64) Snapshot {
 			s.FreshVenues++
 		}
 	}
-	if p, ok := b.tapes[Perpl].At(t); ok {
+	if p, ok := b.tapes[Hyperliquid].At(t); ok {
 		s.TradeAgeMs = t - p.T
 	}
-	if p, ok := b.tapes[PerplMark].At(t); ok {
+	if p, ok := b.tapes[HyperliquidMark].At(t); ok {
 		s.MarkAgeMs = t - p.T
 	}
 	comp := s.Prices[RuleComposite]
@@ -256,15 +256,15 @@ func (b *Book) Judge(rule string, s Snapshot) (price float64, void string) {
 		return 0, VoidUnavailable
 	}
 	switch rule {
-	case RulePerplLast, RulePerplTwap30:
-		if s.TradeAgeMs < 0 || s.TradeAgeMs > b.Cfg.PerplStaleMs {
-			return 0, VoidPerplStale
+	case RuleHyperliquidLast, RuleHyperliquidTwap30:
+		if s.TradeAgeMs < 0 || s.TradeAgeMs > b.Cfg.HyperliquidStaleMs {
+			return 0, VoidHyperliquidStale
 		}
-	case RulePerplMark:
-		// The mark is an index Perpl publishes with or without trades, so its
+	case RuleHyperliquidMark:
+		// The mark is an index Hyperliquid publishes with or without trades, so its
 		// own age is what makes it stale.
-		if s.MarkAgeMs < 0 || s.MarkAgeMs > b.Cfg.PerplStaleMs {
-			return 0, VoidPerplStale
+		if s.MarkAgeMs < 0 || s.MarkAgeMs > b.Cfg.HyperliquidStaleMs {
+			return 0, VoidHyperliquidStale
 		}
 	}
 	if rule != RuleComposite {
@@ -292,16 +292,16 @@ func (b *Book) Sample(now int64) {
 		return
 	}
 	tradeFresh := false
-	if p, ok := b.tapes[Perpl].At(now); ok && now-p.T <= b.Cfg.PerplStaleMs {
+	if p, ok := b.tapes[Hyperliquid].At(now); ok && now-p.T <= b.Cfg.HyperliquidStaleMs {
 		tradeFresh = true
 	}
 	markFresh := false
-	if p, ok := b.tapes[PerplMark].At(now); ok && now-p.T <= b.Cfg.PerplStaleMs {
+	if p, ok := b.tapes[HyperliquidMark].At(now); ok && now-p.T <= b.Cfg.HyperliquidStaleMs {
 		markFresh = true
 	}
-	for rule, ok := range map[string]bool{RulePerplLast: tradeFresh, RulePerplTwap30: tradeFresh, RulePerplMark: markFresh} {
+	for rule, ok := range map[string]bool{RuleHyperliquidLast: tradeFresh, RuleHyperliquidTwap30: tradeFresh, RuleHyperliquidMark: markFresh} {
 		if !ok {
-			continue // a stale Perpl price says nothing about its usual discount
+			continue // a stale Hyperliquid price says nothing about its usual discount
 		}
 		st, _ := b.Settler(rule)
 		if p, ok := st.CloseAt(now); ok {

@@ -155,7 +155,7 @@ describe("apply", () => {
     expect(s.toast?.kind).toBe("void");
     // A void round with no chips of ours is not news.
     const t = run([hello([{ ...round(K), chips: chipsAt(3, 0) }])]);
-    apply(t, { t: "void", round: K, phase: "lock", reason: "perpl_stale" }, 9);
+    apply(t, { t: "void", round: K, phase: "lock", reason: "hyperliquid_stale" }, 9);
     expect(t.history).toHaveLength(0);
     expect(t.toast).toBeNull();
   });

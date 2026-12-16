@@ -5,8 +5,8 @@
 //	PORT                      listen port (default 8090)
 //	FEED                      live | synthetic (default live)
 //	SYNTH_SEED                seed for FEED=synthetic (default 1)
-//	SETTLE_PRICE              perpl_last | perpl_twap30 | perpl_mark | composite (default composite)
-//	VOID_PERPL_STALE_S        void when Perpl's price is older than this (default 30)
+//	SETTLE_PRICE              hyperliquid_last | hyperliquid_twap30 | hyperliquid_mark | composite (default composite)
+//	VOID_HYPERLIQUID_STALE_S  void when Hyperliquid's price is older than this (default 30)
 //	VOID_DIVERGENCE_BPS       void when the chosen price is this far from the composite (default 8)
 //	SIGMA_MIN_SAMPLES         1-second samples needed before a round opens (default 60)
 //	QUALIFY_ROUNDS            rounds in a day to qualify for prizes (default 20)
@@ -67,7 +67,7 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds | log.LUTC)
 
 	pcfg := price.DefaultConfig()
-	pcfg.PerplStaleMs = int64(envNum("VOID_PERPL_STALE_S", 30) * 1000)
+	pcfg.HyperliquidStaleMs = int64(envNum("VOID_HYPERLIQUID_STALE_S", 30) * 1000)
 	pcfg.DivergenceBps = envNum("VOID_DIVERGENCE_BPS", 8)
 	book := price.NewBook(pcfg)
 

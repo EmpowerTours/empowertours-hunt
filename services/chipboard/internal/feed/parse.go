@@ -2,7 +2,8 @@
 // (FEED=live) or from a seeded random walk (FEED=synthetic). Read-only public
 // data; no keys.
 //
-// Message formats are the ones verified in cota-lag/recorder.js.
+// The four reference venues' formats are the ones verified in
+// cota-lag/recorder.js; Hyperliquid's was read from its live socket.
 package feed
 
 import (
@@ -13,14 +14,11 @@ import (
 	"github.com/EmpowerTours/empowertours-hunt/services/chipboard/internal/price"
 )
 
-// Perpl BTC is market 1; prices are scaled by 10 (648785 = $64,878.5).
-const (
-	perplBTCMarket  = "1"
-	perplPriceScale = 10.0
-)
+// The Hyperliquid perp this board settles on.
+const hyperliquidCoin = "BTC"
 
 // Tick is one price from one source. T is the local receive time, except for
-// Perpl snapshot trades, which carry Perpl's own trade time.
+// Hyperliquid trades, which carry Hyperliquid's own trade time.
 type Tick struct {
 	Src price.Source
 	T   int64
@@ -76,34 +74,43 @@ func text(raw json.RawMessage) string {
 	return s
 }
 
-// parsePerpl handles trades (mt 18 live, mt 17 snapshot) and market-state (mt 9).
-func parsePerpl(msg []byte, r int64) []Tick {
+// parseHyperliquid handles the two channels subscribed to: trades, and
+// activeAssetCtx, which carries the mark price.
+//
+// Shapes read from the live socket on 2026-12-16:
+//
+//	{"channel":"trades","data":[{"coin":"BTC","side":"A","px":"44062.0","sz":"0.00024","time":1797463706365,...}]}
+//	{"channel":"activeAssetCtx","data":{"coin":"BTC","ctx":{"markPx":"44056.0","oraclePx":"44072.6",...}}}
+func parseHyperliquid(msg []byte, r int64) []Tick {
 	m := asObj(msg)
-	switch int(number(m["mt"])) {
-	case 9: // mark price (an index, not a fill) for every market; keep BTC
-		st := asObj(asObj(m["d"])[perplBTCMarket])
-		if mrk := number(st["mrk"]); mrk > 0 {
-			return []Tick{{price.PerplMark, r, mrk / perplPriceScale}}
+	switch text(m["channel"]) {
+	case "activeAssetCtx": // the mark is an index, not a fill
+		d := asObj(m["data"])
+		if text(d["coin"]) != hyperliquidCoin {
+			return nil
 		}
-	case 17, 18:
-		snapshot := int(number(m["mt"])) == 17
+		if mrk := number(asObj(d["ctx"])["markPx"]); mrk > 0 {
+			return []Tick{{price.HyperliquidMark, r, mrk}}
+		}
+	case "trades":
 		var out []Tick
-		for _, t := range asList(m["d"]) {
-			p := number(t["p"])
-			if !(p > 0) {
+		for _, t := range asList(m["data"]) {
+			p := number(t["px"])
+			if text(t["coin"]) != hyperliquidCoin || !(p > 0) {
 				continue
 			}
-			at := r
-			if snapshot {
-				// A snapshot replays trades that happened before we connected.
-				// Stamp them with Perpl's trade time so they do not look fresh.
-				x := int64(number(asObj(t["at"])["t"]))
-				if x <= 0 || x > r {
-					continue
-				}
-				at = x
+			// The first message after subscribing replays trades from before
+			// we connected (11 s old when measured). Every trade is stamped
+			// with Hyperliquid's own time so those do not look fresh. A time
+			// ahead of our clock is clock skew, not a trade from the future.
+			at := int64(number(t["time"]))
+			if at <= 0 {
+				continue
 			}
-			out = append(out, Tick{price.Perpl, at, p / perplPriceScale})
+			if at > r {
+				at = r
+			}
+			out = append(out, Tick{price.Hyperliquid, at, p})
 		}
 		return out
 	}
@@ -149,7 +156,8 @@ func parseCoinbase(msg []byte, r int64) []Tick {
 type spec struct {
 	name  string
 	url   string
-	sub   string
+	sub   string   // one subscription message, or
+	subs  []string // several, sent in order
 	ping  string
 	parse func(msg []byte, r int64) []Tick
 }
@@ -158,9 +166,12 @@ const pingEvery = 20 * time.Second
 
 var liveSpecs = []spec{
 	{
-		name: "perpl", url: "wss://app.perpl.xyz/ws/v1/market-data",
-		sub:   `{"mt":5,"subs":[{"stream":"trades@1","subscribe":true},{"stream":"heartbeat@143","subscribe":true},{"stream":"market-state@143","subscribe":true}]}`,
-		parse: parsePerpl,
+		name: "hyperliquid", url: "wss://api.hyperliquid.xyz/ws",
+		subs: []string{
+			`{"method":"subscribe","subscription":{"type":"trades","coin":"BTC"}}`,
+			`{"method":"subscribe","subscription":{"type":"activeAssetCtx","coin":"BTC"}}`,
+		},
+		ping: `{"method":"ping"}`, parse: parseHyperliquid,
 	},
 	{name: "binance", url: "wss://stream.binance.com:9443/ws/btcusdt@trade", parse: parseBinance},
 	{

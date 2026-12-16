@@ -11,19 +11,19 @@ import (
 type Source string
 
 const (
-	Perpl     Source = "perpl"      // Perpl BTC trades
-	PerplMark Source = "perpl_mark" // Perpl's published mark price
-	Binance   Source = "binance"    // BTCUSDT spot
-	OKX       Source = "okx"        // BTC-USDT-SWAP
-	Bybit     Source = "bybit"      // BTCUSDT linear
-	Coinbase  Source = "coinbase"   // BTC-USD spot
+	Hyperliquid     Source = "hyperliquid"      // Hyperliquid BTC trades
+	HyperliquidMark Source = "hyperliquid_mark" // Hyperliquid's published mark price
+	Binance         Source = "binance"          // BTCUSDT spot
+	OKX             Source = "okx"              // BTC-USDT-SWAP
+	Bybit           Source = "bybit"            // BTCUSDT linear
+	Coinbase        Source = "coinbase"         // BTC-USD spot
 )
 
 // RefVenues are the four venues blended into the composite.
 var RefVenues = []Source{Binance, OKX, Bybit, Coinbase}
 
 // Sources is every tape the book keeps.
-var Sources = []Source{Perpl, PerplMark, Binance, OKX, Bybit, Coinbase}
+var Sources = []Source{Hyperliquid, HyperliquidMark, Binance, OKX, Bybit, Coinbase}
 
 type Point struct {
 	T int64 // ms, UTC epoch

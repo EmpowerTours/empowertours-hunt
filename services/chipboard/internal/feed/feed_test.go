@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -17,24 +18,32 @@ import (
 
 const r0 = int64(1_794_962_106_546)
 
-func TestParsePerpl(t *testing.T) {
-	// live trade: stamped with the local receive time, price scaled by 10
-	got := parsePerpl([]byte(`{"mt":18,"d":[{"p":647411,"s":61,"sd":1,"at":{"t":1794962105000,"b":123160783}}]}`), r0)
-	if len(got) != 1 || got[0] != (Tick{price.Perpl, r0, 64741.1}) {
+func TestParseHyperliquid(t *testing.T) {
+	// a live trade: stamped with Hyperliquid's own time
+	got := parseHyperliquid([]byte(fmt.Sprintf(`{"channel":"trades","data":[{"coin":"BTC","side":"A","px":"44062.0","sz":"0.00024","time":%d,"tid":1}]}`, r0-300)), r0)
+	if len(got) != 1 || got[0] != (Tick{price.Hyperliquid, r0 - 300, 44062.0}) {
 		t.Errorf("live trade: %+v", got)
 	}
-	// snapshot trades: stamped with Perpl's own trade time, not "now"
-	got = parsePerpl([]byte(`{"mt":17,"d":[{"p":647076,"s":2,"sd":1,"at":{"t":1794962026000,"b":1}},{"p":647076,"s":10,"sd":1,"at":{"t":1794962027000,"b":2}},{"p":647076,"s":1,"sd":1}]}`), r0)
-	if len(got) != 2 || got[0].T != 1794962026000 || got[1].T != 1794962027000 || got[0].P != 64707.6 {
-		t.Errorf("snapshot: %+v", got)
+	// the backlog sent on subscribing keeps its old times; a trade with no
+	// time is dropped; a time ahead of our clock is clamped to now
+	got = parseHyperliquid([]byte(fmt.Sprintf(`{"channel":"trades","data":[{"coin":"BTC","px":"44000","time":%d},{"coin":"BTC","px":"44001","time":%d},{"coin":"BTC","px":"44002"},{"coin":"BTC","px":"44003","time":%d}]}`, r0-11_000, r0-10_000, r0+5_000)), r0)
+	if len(got) != 3 || got[0].T != r0-11_000 || got[1].T != r0-10_000 || got[2] != (Tick{price.Hyperliquid, r0, 44003}) {
+		t.Errorf("backlog: %+v", got)
 	}
-	// market-state: BTC is market 1; other markets and a zero mark are ignored
-	got = parsePerpl([]byte(`{"mt":9,"d":{"1":{"mrk":647579,"bid":647410,"ask":647411},"2":{"mrk":30000}}}`), r0)
-	if len(got) != 1 || got[0] != (Tick{price.PerplMark, r0, 64757.9}) {
+	// the mark price, stamped on receipt
+	got = parseHyperliquid([]byte(`{"channel":"activeAssetCtx","data":{"coin":"BTC","ctx":{"markPx":"44056.0","oraclePx":"44072.6","midPx":"44054.5"}}}`), r0)
+	if len(got) != 1 || got[0] != (Tick{price.HyperliquidMark, r0, 44056.0}) {
 		t.Errorf("mark: %+v", got)
 	}
-	for _, msg := range []string{`{"mt":9,"d":{"1":{"mrk":0}}}`, `{"mt":9,"d":{"2":{"mrk":5}}}`, `{"mt":100,"h":123}`, `not json`, `{"mt":18,"d":[{"p":0}]}`} {
-		if got := parsePerpl([]byte(msg), r0); len(got) != 0 {
+	for _, msg := range []string{
+		`{"channel":"activeAssetCtx","data":{"coin":"BTC","ctx":{"markPx":"0"}}}`,
+		`{"channel":"activeAssetCtx","data":{"coin":"ETH","ctx":{"markPx":"3000"}}}`,
+		`{"channel":"trades","data":[{"coin":"ETH","px":"3000","time":1}]}`,
+		`{"channel":"trades","data":[{"coin":"BTC","px":"0","time":1}]}`,
+		`{"channel":"subscriptionResponse","data":{"method":"subscribe"}}`,
+		`{"channel":"pong"}`, `not json`,
+	} {
+		if got := parseHyperliquid([]byte(msg), r0); len(got) != 0 {
 			t.Errorf("%s gave %+v", msg, got)
 		}
 	}

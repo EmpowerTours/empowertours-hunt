@@ -43,13 +43,13 @@ type world struct {
 	clock atomic.Int64
 	fedTo int64
 	// what the feeds deliver while time advances
-	perplTrades, perplMark bool
-	venues                 int
+	hyperliquidTrades, hyperliquidMark bool
+	venues                             int
 }
 
 func newWorld(t *testing.T, rule string, mut func(*Config)) *world {
 	t.Helper()
-	w := &world{t: t, book: price.NewBook(price.DefaultConfig()), dir: t.TempDir(), perplTrades: true, perplMark: true, venues: 4}
+	w := &world{t: t, book: price.NewBook(price.DefaultConfig()), dir: t.TempDir(), hyperliquidTrades: true, hyperliquidMark: true, venues: 4}
 	w.fedTo = T0 - 150_000
 	w.clock.Store(w.fedTo)
 	w.hub = w.newHub(rule, mut)
@@ -96,11 +96,11 @@ func (w *world) to(t int64) {
 				w.book.Add(v, x, mid(x)+offs[i])
 			}
 		}
-		if w.perplTrades {
-			w.book.Add(price.Perpl, x, mid(x)*0.9997)
+		if w.hyperliquidTrades {
+			w.book.Add(price.Hyperliquid, x, mid(x)*0.9997)
 		}
-		if w.perplMark {
-			w.book.Add(price.PerplMark, x, mid(x)*0.9997)
+		if w.hyperliquidMark {
+			w.book.Add(price.HyperliquidMark, x, mid(x)*0.9997)
 		}
 		if x%1000 == 0 {
 			w.book.Sample(x)
@@ -236,7 +236,7 @@ func TestSettlementRuleIsPluggable(t *testing.T) {
 }
 
 func TestVoidAtCloseLockAndOpen(t *testing.T) {
-	w := newWorld(t, price.RulePerplLast, nil)
+	w := newWorld(t, price.RuleHyperliquidLast, nil)
 	w.boundary(K0)
 	if reason := w.set("ana", K0, 6, 100); reason != "" {
 		t.Fatal(reason)
@@ -244,17 +244,17 @@ func TestVoidAtCloseLockAndOpen(t *testing.T) {
 	w.boundary(K0 + 1)
 	w.set("beto", K0+1, 6, 100)
 	w.boundary(K0 + 2)
-	// Perpl stops trading 31 s before round K0's close.
+	// Hyperliquid stops trading 31 s before round K0's close.
 	w.to(T0 + 49_000)
-	w.perplTrades = false
-	w.boundary(K0 + 3) // T0+60: Perpl 11 s old, still fine
+	w.hyperliquidTrades = false
+	w.boundary(K0 + 3) // T0+60: Hyperliquid 11 s old, still fine
 	if _, ok := w.hub.game.Get(K0 + 2); !ok {
 		t.Fatal("round K0+2 should have locked normally")
 	}
-	w.boundary(K0 + 4) // T0+80: Perpl 31 s old
+	w.boundary(K0 + 4) // T0+80: Hyperliquid 31 s old
 	evs := w.events()
 	cl := find(evs, eventlog.EvClose, K0)
-	if cl == nil || cl.Void != price.VoidPerplStale || cl.Price != nil || cl.Landed != nil || cl.Phase != "close" {
+	if cl == nil || cl.Void != price.VoidHyperliquidStale || cl.Price != nil || cl.Landed != nil || cl.Phase != "close" {
 		t.Fatalf("close of K0: %+v", cl)
 	}
 	// The four candidates are still logged on a void close.
@@ -268,7 +268,7 @@ func TestVoidAtCloseLockAndOpen(t *testing.T) {
 		t.Error("a void round reached the tournament")
 	}
 	// The same bad instant voids the round that should lock and the one that should open.
-	if v := find(evs, eventlog.EvVoid, K0+3); v == nil || v.Phase != "lock" || v.Void != price.VoidPerplStale {
+	if v := find(evs, eventlog.EvVoid, K0+3); v == nil || v.Phase != "lock" || v.Void != price.VoidHyperliquidStale {
 		t.Errorf("round due to lock: %+v", v)
 	}
 	if v := find(evs, eventlog.EvVoid, K0+4); v == nil || v.Phase != "open" {
@@ -277,11 +277,11 @@ func TestVoidAtCloseLockAndOpen(t *testing.T) {
 	if reason := w.set("ana", K0+4, 6, 100); reason != engine.ReasonUnknown {
 		t.Errorf("placing on a round that never opened: %q", reason)
 	}
-	// Rounds already locked are untouched and settle once Perpl trades again.
-	w.perplTrades = true
+	// Rounds already locked are untouched and settle once Hyperliquid trades again.
+	w.hyperliquidTrades = true
 	w.boundary(K0 + 5)
 	if cl := find(w.events(), eventlog.EvClose, K0+1); cl == nil || cl.Void != "" {
-		t.Errorf("round K0+1 should settle after Perpl came back: %+v", cl)
+		t.Errorf("round K0+1 should settle after Hyperliquid came back: %+v", cl)
 	}
 }
 
@@ -299,15 +299,15 @@ func TestVoidOnTooFewVenuesAndDivergence(t *testing.T) {
 		t.Fatalf("close with one venue: %+v", cl)
 	}
 
-	w2 := newWorld(t, price.RulePerplMark, nil)
+	w2 := newWorld(t, price.RuleHyperliquidMark, nil)
 	w2.boundary(K0)
 	w2.set("ana", K0, 6, 100)
 	for k := K0 + 1; k <= K0+3; k++ {
 		w2.boundary(k)
 	}
 	w2.to(T0 + 79_900)
-	w2.perplMark = false
-	w2.book.Add(price.PerplMark, T0+79_950, mid(T0+79_950)*0.9997+150) // a mark 15 bps off the venues
+	w2.hyperliquidMark = false
+	w2.book.Add(price.HyperliquidMark, T0+79_950, mid(T0+79_950)*0.9997+150) // a mark 15 bps off the venues
 	w2.boundary(K0 + 4)
 	if cl := find(w2.events(), eventlog.EvClose, K0); cl == nil || cl.Void != price.VoidDivergence {
 		t.Fatalf("close on a diverged mark: %+v", cl)
@@ -315,7 +315,7 @@ func TestVoidOnTooFewVenuesAndDivergence(t *testing.T) {
 }
 
 func TestSigmaWarmupKeepsRoundsClosed(t *testing.T) {
-	w := &world{t: t, book: price.NewBook(price.DefaultConfig()), dir: t.TempDir(), perplTrades: true, perplMark: true, venues: 4}
+	w := &world{t: t, book: price.NewBook(price.DefaultConfig()), dir: t.TempDir(), hyperliquidTrades: true, hyperliquidMark: true, venues: 4}
 	w.fedTo = T0 - 30_000 // only 30 s of history
 	w.clock.Store(w.fedTo)
 	w.hub = w.newHub(price.RuleComposite, nil)

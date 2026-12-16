@@ -42,7 +42,7 @@ type Feed interface {
 	Status(now int64) map[string]Status
 }
 
-// Live connects to Perpl, Binance, OKX, Bybit and Coinbase.
+// Live connects to Hyperliquid, Binance, OKX, Bybit and Coinbase.
 type Live struct {
 	book  *price.Book
 	specs []spec
@@ -145,11 +145,15 @@ func (l *Live) session(ctx context.Context, s spec, st *connState) (opened bool,
 		return false, err
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(8 << 20) // Perpl's market-state carries every market
+	c.SetReadLimit(8 << 20)
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
+	subs := s.subs
 	if s.sub != "" {
-		if err := c.Write(sctx, websocket.MessageText, []byte(s.sub)); err != nil {
+		subs = append([]string{s.sub}, subs...)
+	}
+	for _, sub := range subs {
+		if err := c.Write(sctx, websocket.MessageText, []byte(sub)); err != nil {
 			return false, err
 		}
 	}

@@ -13,8 +13,8 @@ import (
 const synthStepMs = 100
 
 // Synth is a seeded BTC-like random walk (about $10 per sqrt second, with an
-// occasional jump) that also plays the four reference venues, Perpl's tape and
-// Perpl's mark. The same seed and the same start time give the same ticks.
+// occasional jump) that also plays the four reference venues, Hyperliquid's tape and
+// Hyperliquid's mark. The same seed and the same start time give the same ticks.
 type Synth struct {
 	rng *rand.Rand
 	p   float64
@@ -24,10 +24,10 @@ type Synth struct {
 	emitted atomic.Int64
 }
 
-// Fixed venue offsets to the walk ($) and Perpl's discount.
+// Fixed venue offsets to the walk ($) and Hyperliquid's discount.
 var synthOffsets = map[price.Source]float64{price.Binance: 0, price.OKX: -18, price.Bybit: -15, price.Coinbase: 25}
 
-const synthPerplDiscount = 0.9997 // 3 bps under
+const synthHyperliquidDiscount = 0.9997 // 3 bps under
 
 func NewSynth(seed, startMs int64) *Synth {
 	return &Synth{rng: rand.New(rand.NewSource(seed)), p: 104250, t: startMs - startMs%synthStepMs}
@@ -57,11 +57,11 @@ func (s *Synth) step() []Tick {
 		}
 	}
 	u, noise := r.Float64(), r.NormFloat64()
-	if u < 0.08 { // a Perpl trade a little under once a second
-		out = append(out, Tick{price.Perpl, s.t, round(s.p*synthPerplDiscount+noise, 0.1)})
+	if u < 0.08 { // a Hyperliquid trade a little under once a second
+		out = append(out, Tick{price.Hyperliquid, s.t, round(s.p*synthHyperliquidDiscount+noise, 0.1)})
 	}
 	if s.n%4 == 0 {
-		out = append(out, Tick{price.PerplMark, s.t, round(s.p*synthPerplDiscount, 0.1)})
+		out = append(out, Tick{price.HyperliquidMark, s.t, round(s.p*synthHyperliquidDiscount, 0.1)})
 	}
 	return out
 }

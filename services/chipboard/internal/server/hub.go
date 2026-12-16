@@ -179,7 +179,7 @@ func (h *Hub) Boot(logDir string) error {
 	}
 	h.record(eventlog.Event{Ev: eventlog.EvBoot, T: now, Rule: h.cfg.Rule, Config: map[string]any{
 		"feed": h.cfg.FeedMode, "sigmaMinSamples": h.cfg.SigmaMinSamples, "settleDelayMs": h.cfg.SettleDelayMs,
-		"qualifyRounds": h.cfg.QualifyRounds, "voidPerplStaleMs": h.book.Cfg.PerplStaleMs,
+		"qualifyRounds": h.cfg.QualifyRounds, "voidHyperliquidStaleMs": h.book.Cfg.HyperliquidStaleMs,
 		"voidDivergenceBps": h.book.Cfg.DivergenceBps, "freshMs": h.book.Cfg.FreshMs, "minVenues": h.book.Cfg.MinVenues,
 		"restoredPlayers": len(rounds), "day": day, "restoredSeasonRounds": seasonRounds,
 	}})
@@ -627,7 +627,7 @@ func fmtPrices(s *price.Snapshot) string {
 			out += r + "=n/a "
 		}
 	}
-	return out + fmt.Sprintf("venues=%d perplTradeAgeMs=%d perplMarkAgeMs=%d", s.FreshVenues, s.TradeAgeMs, s.MarkAgeMs)
+	return out + fmt.Sprintf("venues=%d hyperliquidTradeAgeMs=%d hyperliquidMarkAgeMs=%d", s.FreshVenues, s.TradeAgeMs, s.MarkAgeMs)
 }
 
 // PlaceForTest applies a placement exactly as the socket handler does. It
