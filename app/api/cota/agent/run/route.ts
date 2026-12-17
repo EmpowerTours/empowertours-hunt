@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { PERPL_CLOSED_TO_NEW_ORDERS, VENUE_CLOSED } from "@/lib/cota/sunset";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { loadPerpKey } from "@/lib/cota/keystore";
 import { executableMarket, planClose, planOpen } from "@/lib/cota/order";
 import { placeOrder } from "@/lib/cota/venue/client";
+import { REAL_MONEY_CLOSED, realMoneyAllowed } from "@/lib/cota/real-money";
 import { readMark, readBook } from "@/lib/cota/venue/market-data";
 import { readAccountPositions } from "@/lib/cota/venue/account-read";
 import {
@@ -160,6 +162,14 @@ export async function POST(req: Request) {
         .catch((e) => console.error("[cota/agent] decision log failed", e));
     };
 
+    // Real money is founder-only (lib/cota/real-money.ts). A hunter who is not
+    // on the allowlist gets no unattended action at all, opens or closes; their
+    // own close button (/api/cota/close) stays open to them.
+    if (!realMoneyAllowed(cota.player.walletAddress)) {
+      log({ act: "nothing", why: REAL_MONEY_CLOSED });
+      continue;
+    }
+
     // The grant, re-verified. A row someone wrote without the hunter's key
     // fails here and the hunter is skipped entirely.
     const grant = await verifyStoredGrant({
@@ -295,6 +305,7 @@ export async function POST(req: Request) {
           continue;
         }
         const result = await placeOrder({
+          ownerWallet: cota.player.walletAddress,
           apiKey: cred.apiKey,
           secretHex: cred.secretHex,
           market,
@@ -319,6 +330,13 @@ export async function POST(req: Request) {
           accepted: result.accepted,
           venue: result.update?.reasonName ?? null,
         });
+        continue;
+      }
+
+      // Perpl is closing. Everything above this line (the closes) still runs;
+      // nothing below it does. See lib/cota/sunset.ts.
+      if (PERPL_CLOSED_TO_NEW_ORDERS) {
+        log({ act: "nothing", why: VENUE_CLOSED });
         continue;
       }
 
@@ -393,6 +411,7 @@ export async function POST(req: Request) {
       }
 
       const result = await placeOrder({
+        ownerWallet: cota.player.walletAddress,
         apiKey: cred.apiKey,
         secretHex: cred.secretHex,
         market,

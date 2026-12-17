@@ -19,11 +19,19 @@
 
 import type { LocalAccount } from "viem";
 import { swapMonToAusd } from "./ausd-route";
-import { fundPerpl } from "./deposit";
+import { AUSD_ABI, AUSD_ADDRESS, DepositNotSent, fundPerpl } from "./deposit";
+import { SWAP_SLIPPAGE_BPS } from "./route-plan";
+import {
+  clearPending,
+  writePending,
+  type PendingDeposit,
+} from "./pending-deposit";
+import { splitAusd } from "./savings";
+import { publicClient } from "./swap";
 import { signAndAnchorCota } from "./sign";
 import { newBrowserNonce } from "./sign";
 import { cotaDigest, type CotaMessage } from "./typedData";
-import type { Plan, Step } from "./oneclick";
+import { orderNotionalAfterDeposit, type Plan, type Step } from "./oneclick";
 import type { Runners } from "./oneclick-run";
 
 /** The leash a one-click press signs when the hunter has none. */
@@ -42,6 +50,51 @@ export interface Carry {
   digest: string | null;
   /** True when leg 1 of the swap really crossed Kuru's book. */
   wentThroughOrderBook: boolean | null;
+  /**
+   * AUSD (6dp) the swap added to the wallet: the balance AFTER minus the balance
+   * BEFORE, never the absolute balance, which also holds the savings. Set by
+   * the swap step.
+   */
+  receivedAusd6?: bigint;
+  /**
+   * The Perpl share (6dp) of THIS swap's AUSD: what the deposit step may use,
+   * and nothing more. Set by the swap step.
+   */
+  perplPart6?: bigint;
+  /** AUSD (6dp) the deposit step really posted. Set by the deposit step. */
+  depositedAusd6?: bigint;
+}
+
+/**
+ * What the deposit step may deposit: the Perpl share of the swap that just ran,
+ * or, on a retry, of the swap the pending record names. Never the wallet's
+ * balance: the savings (and anything held before) stay put.
+ */
+function perplPart(carry: Carry, pending: PendingDeposit | null): bigint {
+  const part =
+    carry.perplPart6 ??
+    (pending === null ? undefined : BigInt(pending.perplAusd6));
+  if (part === undefined || part <= 0n) {
+    throw new DepositNotSent(
+      "The swap's AUSD could not be measured, so nothing was deposited.",
+      "unmeasured",
+    );
+  }
+  return part;
+}
+
+/** Thrown before the swap is sent: nothing has moved. */
+function notStarted(message: string): Error {
+  return Object.assign(new Error(message), { nothingSent: true });
+}
+
+async function readAusd(owner: `0x${string}`): Promise<bigint> {
+  return (await publicClient().readContract({
+    address: AUSD_ADDRESS,
+    abi: AUSD_ABI,
+    functionName: "balanceOf",
+    args: [owner],
+  })) as bigint;
 }
 
 export function buildRunners(args: {
@@ -53,25 +106,101 @@ export function buildRunners(args: {
   notionalUsd: number;
   leverageX: number;
   carry: Carry;
+  /** The least AUSD the hunter was shown for the swap; see route-plan.ts. */
+  swapMinAusd6?: bigint;
+  /** Smallest order Perpl fills; a shrunken order under it is not sent. */
+  minOrder6?: bigint;
+  /**
+   * The savings setting the screen is on NOW. A plan built for another value is
+   * refused before the swap is sent (a press must never run a stale plan).
+   */
+  expectSavingsBps?: bigint;
+  /**
+   * A swap that already landed whose deposit did not. The deposit step then
+   * deposits that record's Perpl share and nothing else; the plan has no swap.
+   */
+  pending?: PendingDeposit | null;
   onStep?: (step: Step, detail?: string) => void;
 }): Runners {
   const { account, plan, ceilings, carry } = args;
   const note = args.onStep ?? (() => {});
+  const pending = args.pending ?? null;
+  const recordDeposit = (amount6: bigint) => {
+    carry.depositedAusd6 = amount6;
+  };
 
   return {
     swap: async () => {
       note("swap");
+      if (
+        args.expectSavingsBps !== undefined &&
+        args.expectSavingsBps !== plan.savingsBps
+      ) {
+        throw notStarted(
+          "The savings setting changed after this was quoted. Nothing was sent; wait for the new quote.",
+        );
+      }
       // The Uniswap v4 pool or our desk, whichever pays more — the same choice
       // /cota/swap makes (ausd-route.ts). Either is one atomic transaction: it
       // pays at least its floor or reverts, so a failure never strands USDC.
-      const r = await swapMonToAusd(account, plan.swapMonWei);
+      //
+      // The wallet may already hold savings from earlier presses, so what this
+      // swap delivered is the balance delta, read either side of it.
+      let before: bigint;
+      try {
+        before = await readAusd(account.address);
+      } catch {
+        throw notStarted("Could not read your AUSD balance before the swap.");
+      }
+      const r = await swapMonToAusd(account, plan.swapMonWei, undefined, {
+        slippageBps: SWAP_SLIPPAGE_BPS,
+        minAusdOut: args.swapMinAusd6,
+      });
       carry.wentThroughOrderBook = false;
+      // A failed read here must not fail the swap step: the swap has happened.
+      let received: bigint | undefined;
+      try {
+        const after = await readAusd(account.address);
+        received = after > before ? after - before : undefined;
+      } catch {
+        received = undefined;
+      }
+      carry.receivedAusd6 = received;
+      // The Perpl share of what arrived. If that could not be measured, the
+      // share the swap's own minimum guaranteed (the swap was held to it), which
+      // can only be less than the real share, never more. With neither, there is
+      // no safe amount and the deposit will refuse.
+      const perpl6 =
+        received !== undefined
+          ? splitAusd(received, plan.savingsBps).deposit6
+          : args.swapMinAusd6 !== undefined
+            ? splitAusd(args.swapMinAusd6, plan.savingsBps).deposit6
+            : undefined;
+      carry.perplPart6 = perpl6;
+      // Written BEFORE the deposit: if it fails, or the tab closes, a retry
+      // deposits this share and does not swap again.
+      if (perpl6 !== undefined && perpl6 > 0n) {
+        writePending(account.address, {
+          v: 1,
+          swapTxHash: r.hash,
+          perplAusd6: perpl6.toString(),
+          savingsAusd6: (received !== undefined
+            ? received - perpl6
+            : 0n
+          ).toString(),
+          createdAt: Date.now(),
+        });
+      }
       return r.hash;
     },
 
     deposit: async () => {
       note("deposit");
-      const r = await fundPerpl(account, plan.depositAusd6);
+      const amount6 = perplPart(carry, pending);
+      const r = await fundPerpl(account, amount6);
+      recordDeposit(r.amount6dp);
+      // Landed: the record has done its job.
+      clearPending(account.address);
       return r.txHash;
     },
 
@@ -133,6 +262,17 @@ export function buildRunners(args: {
       if (!carry.digest) {
         throw new Error("no leash to trade under");
       }
+      // Size the order for the collateral that actually arrived. When the
+      // deposit landed short the plan's figure would be refused for margin.
+      const notional6 =
+        carry.depositedAusd6 === undefined
+          ? null
+          : orderNotionalAfterDeposit(plan, carry.depositedAusd6);
+      if (notional6 !== null && args.minOrder6 && notional6 < args.minOrder6) {
+        throw new Error(
+          "The deposit landed short, so the order would be under Perpl's minimum. Your collateral is safe at Perpl; nothing was traded.",
+        );
+      }
       const res = await fetch("/api/cota/trade", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -140,7 +280,10 @@ export function buildRunners(args: {
           digest: carry.digest,
           market: args.market,
           side: args.side,
-          targetNotionalUsd: args.notionalUsd,
+          targetNotionalUsd:
+            notional6 !== null && notional6 < plan.orderNotional6
+              ? Number(notional6) / 1e6
+              : args.notionalUsd,
           leverageX: args.leverageX,
         }),
       });

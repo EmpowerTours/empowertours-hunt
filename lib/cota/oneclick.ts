@@ -27,13 +27,20 @@
 // caller estimates it and passes it in.
 // ---------------------------------------------------------------------------
 
+import { addLossReserve6 } from "./add-loss";
+import { grossForDeposit } from "./savings";
+
 /** What a single press will actually do, in order. */
 export type Step = "swap" | "deposit" | "leash" | "trade";
 
 export interface Balances {
   /** Native MON in the hunter's wallet, in wei. */
   walletMonWei: bigint;
-  /** AUSD already in the wallet, at 6 decimals. */
+  /**
+   * AUSD already in the wallet, at 6 decimals. INFORMATION ONLY: the plan never
+   * spends it. It is the hunter's savings (see savings.ts), and an Invest buys
+   * the AUSD it deposits with MON, every time.
+   */
   walletAusd6: bigint;
   /** AUSD already posted at Perpl as collateral, at 6 decimals. */
   perplAusd6: bigint;
@@ -104,15 +111,39 @@ export interface Conditions {
    * are the same sentence.
    */
   targetMonWei: bigint | null;
+  /**
+   * Share of the AUSD the swap delivers that stays in the wallet as savings,
+   * in basis points (1000 = 10%). Omitted is 0. The swap is sized so the rest
+   * still covers the deposit, even at the swap's minimum. See savings.ts.
+   */
+  savingsBps?: bigint;
+  /**
+   * Unrealized price loss, 6dp, on the open position this order would add to
+   * (same market, same side). Omitted or zero when there is none or it is in
+   * profit.
+   *
+   * Perpl makes an add collateralize that loss out of FREE balance, so the
+   * order cannot be sized from free balance alone. On 2026-12-08 a MON long
+   * $19.24 down held $20.23 free and was offered "Invest $19.72"; the trade
+   * route refused it, after the leash was signed. See add-loss.ts.
+   */
+  addLoss6?: bigint;
 }
 
 export interface Plan {
   ok: true;
   steps: Step[];
-  /** MON to sell for AUSD. Zero when the wallet already holds enough AUSD. */
+  /** MON to sell for AUSD. Zero when nothing needs funding. */
   swapMonWei: bigint;
-  /** AUSD to post to Perpl. Zero when the account is already funded. */
+  /**
+   * AUSD to post to Perpl, guaranteed even if the swap lands at its minimum.
+   * Zero when the account is already funded. The order is sized from this.
+   */
   depositAusd6: bigint;
+  /** AUSD the swap must deliver, savings included. Zero when nothing is sold. */
+  buyAusd6: bigint;
+  /** Share of the swap's AUSD kept in the wallet, bps. */
+  savingsBps: bigint;
   /** Collateral that will back the trade once the steps above have run. */
   tradeAusd6: bigint;
   /**
@@ -131,11 +162,36 @@ export interface Plan {
    * own order refused by the hunter's own ceiling.
    */
   orderNotional6: bigint;
+  /**
+   * Collateral held back for the open position's loss, 6dp. Zero when the
+   * order adds to nothing that is losing. Kept so the order can be re-sized
+   * the same way if the deposit lands short.
+   */
+  addLossReserve6: bigint;
+}
+
+/** Why an add to a losing position cannot be placed, in numbers. */
+export interface AddLossBlock {
+  /** Collateral that will back the trade once the steps have run, 6dp. */
+  free6: bigint;
+  /** The position's unrealized loss, 6dp. */
+  loss6: bigint;
+  /** The biggest add the collateral supports after the loss, 6dp. May be 0. */
+  maxAdd6: bigint;
+  /** The collateral that WOULD support the smallest fillable add, 6dp. */
+  needFree6: bigint;
 }
 
 export interface Blocked {
   ok: false;
-  reason: "not_enrolled" | "short" | "below_min_order";
+  reason:
+    | "not_enrolled"
+    | "short"
+    | "below_min_order"
+    | "no_route_quote"
+    | "add_loss";
+  /** Set when reason is "add_loss". */
+  addLoss?: AddLossBlock;
   /** Extra MON the wallet still needs. Zero for reasons that are not money. */
   shortfallMonWei: bigint;
   /** What the hunter has to work with now, for a progress line. */
@@ -241,6 +297,10 @@ export const ORDER_HEADROOM_BPS = 250n;
  * would be the product contradicting its own claim.
  */
 export function planOneClick(b: Balances, c: Conditions): OneClick {
+  const savingsBps = c.savingsBps ?? 0n;
+  if (savingsBps < 0n || savingsBps >= 10_000n) {
+    throw new RangeError("savingsBps must be in [0, 10000)");
+  }
   if (!c.enrolled) {
     return {
       ok: false,
@@ -289,7 +349,9 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
       : c.targetMonWei > spendableMonWei
         ? spendableMonWei
         : c.targetMonWei;
-  const chosen6 = ausdForMon(chosenMonWei, c.monUsd, c.slippageBps);
+  // What the chosen MON is worth, less the savings cut: the Perpl part.
+  const chosenGross6 = ausdForMon(chosenMonWei, c.monUsd, c.slippageBps);
+  const chosen6 = chosenGross6 - (chosenGross6 * savingsBps) / 10_000n;
 
   // The deposit is the larger of what the venue demands and what was asked
   // for — never more than one, never less than the other. Perpl refuses
@@ -298,6 +360,7 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   const wanted6 = chosen6 > required6 ? chosen6 : required6;
 
   let depositAusd6 = 0n;
+  let buyAusd6 = 0n;
   let swapMonWei = 0n;
   // True when the chosen share was too small to deposit and was dropped rather
   // than rounded up. The screen has to say so; silently doing something ten
@@ -321,29 +384,27 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
     chosenTooSmall = true;
   } else if (wanted6 > 0n) {
     depositAusd6 = wanted6 < c.minDeposit6 ? c.minDeposit6 : wanted6;
-    const fromWallet =
-      b.walletAusd6 >= depositAusd6 ? depositAusd6 : b.walletAusd6;
-    const toBuy = depositAusd6 - fromWallet;
+    // THE WALLET'S OWN AUSD IS NEVER COUNTED. The deposit is bought with MON in
+    // full, plus the savings cut on top, so savings can only grow.
+    buyAusd6 = grossForDeposit(depositAusd6, savingsBps);
 
-    if (toBuy > 0n) {
-      // Exactly enough to buy the shortfall, not the balance. monForAusd rounds
-      // up and carries the slippage allowance, so the swap still clears the
-      // floor without reaching for anything else the hunter owns.
-      swapMonWei = monForAusd(toBuy, c.monUsd, c.slippageBps);
-      if (swapMonWei > spendableMonWei) {
-        const needMonWei =
-          monToYieldAusd(toBuy, c.monUsd, c.slippageBps) + c.gasReserveWei;
-        return {
-          ok: false,
-          reason: "short",
-          shortfallMonWei:
-            needMonWei > b.walletMonWei ? needMonWei - b.walletMonWei : 0n,
-          haveMonWei: b.walletMonWei,
-          needMonWei,
-        };
-      }
-      steps.push("swap");
+    // Exactly enough to buy the deposit and its savings, not the balance.
+    // monForAusd rounds up and carries the slippage allowance, so the swap
+    // still clears the floor without reaching for anything else the hunter owns.
+    swapMonWei = monForAusd(buyAusd6, c.monUsd, c.slippageBps);
+    if (swapMonWei > spendableMonWei) {
+      const needMonWei =
+        monToYieldAusd(buyAusd6, c.monUsd, c.slippageBps) + c.gasReserveWei;
+      return {
+        ok: false,
+        reason: "short",
+        shortfallMonWei:
+          needMonWei > b.walletMonWei ? needMonWei - b.walletMonWei : 0n,
+        haveMonWei: b.walletMonWei,
+        needMonWei,
+      };
     }
+    steps.push("swap");
     steps.push("deposit");
   }
 
@@ -378,7 +439,14 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   // 250 bps = the 1% band + the venue's highest published taker fee (345 per
   // 1e6 at most 0.345%, measured ~9 bps) + room for the mark to move between
   // the quote and the fill. The unused collateral stays the hunter's at Perpl.
-  const fundable6 = (tradeAusd6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n;
+  //
+  // AND NEVER THE LOSS EITHER. An add to a position that is under water must
+  // collateralize the loss out of this same balance first (add-loss.ts), so the
+  // loss comes off before the headroom does.
+  const addLoss6 = c.addLoss6 ?? 0n;
+  const reserve6 = addLossReserve6(addLoss6);
+  const afterLoss6 = tradeAusd6 > reserve6 ? tradeAusd6 - reserve6 : 0n;
+  const fundable6 = (afterLoss6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n;
 
   // The order sits under whichever leash will govern it: the live one, or the
   // one this press is about to sign. Clamping rather than refusing, because a
@@ -386,6 +454,34 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
   // — they just cannot put all of it to work under the limits they set.
   const ceiling = c.leashMaxNotional6 ?? c.oneClickNotional6;
   const orderNotional6 = fundable6 < ceiling ? fundable6 : ceiling;
+
+  // The loss, not the leash or the venue's floor, is what leaves too little to
+  // trade: the same collateral without it would have filled. Said as its own
+  // reason, with the numbers, because the way out is different — more
+  // collateral, or fewer MON at risk — and "below the minimum" points at the
+  // leash. Checked before the plain minimum so the hunter is told the cause.
+  if (reserve6 > 0n && orderNotional6 < c.minFillable6) {
+    const noLoss6 = (tradeAusd6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n;
+    if ((noLoss6 < ceiling ? noLoss6 : ceiling) >= c.minFillable6) {
+      // Smallest collateral whose order, after headroom, reaches the floor.
+      const floorFund6 =
+        (c.minFillable6 * 10_000n + (10_000n - ORDER_HEADROOM_BPS) - 1n) /
+        (10_000n - ORDER_HEADROOM_BPS);
+      return {
+        ok: false,
+        reason: "add_loss",
+        shortfallMonWei: 0n,
+        haveMonWei: b.walletMonWei,
+        needMonWei: needMonWei,
+        addLoss: {
+          free6: tradeAusd6,
+          loss6: addLoss6,
+          maxAdd6: orderNotional6,
+          needFree6: reserve6 + floorFund6,
+        },
+      };
+    }
+  }
 
   // A clamp can land under the venue's fill floor, and an order below it does
   // not fill small — it fails. Better to say so now than after the money has
@@ -408,10 +504,39 @@ export function planOneClick(b: Balances, c: Conditions): OneClick {
     steps,
     swapMonWei,
     depositAusd6,
+    buyAusd6,
+    savingsBps,
     tradeAusd6,
     orderNotional6,
     chosenTooSmall,
+    addLossReserve6: reserve6,
   };
+}
+
+/**
+ * The order size once the deposit has actually landed.
+ *
+ * The plan sizes the order from the deposit it expects. A swap can land a few
+ * percent under its quote, so the deposit is capped at what the wallet holds
+ * (deposit.ts) and arrives short — and an order sized for the full amount is
+ * then refused for margin. Taking the shortfall out of the collateral and
+ * re-applying the same headroom gives the size Perpl will accept. Never larger
+ * than the plan's own figure, so a leash clamp still holds.
+ */
+export function orderNotionalAfterDeposit(
+  plan: Pick<Plan, "depositAusd6" | "tradeAusd6" | "orderNotional6"> &
+    Partial<Pick<Plan, "addLossReserve6">>,
+  deposited6: bigint,
+): bigint {
+  if (deposited6 >= plan.depositAusd6) return plan.orderNotional6;
+  // The open position's loss comes off first, as in the plan itself.
+  const have6 =
+    plan.tradeAusd6 -
+    (plan.depositAusd6 - deposited6) -
+    (plan.addLossReserve6 ?? 0n);
+  const fundable6 =
+    have6 > 0n ? (have6 * (10_000n - ORDER_HEADROOM_BPS)) / 10_000n : 0n;
+  return fundable6 < plan.orderNotional6 ? fundable6 : plan.orderNotional6;
 }
 
 /** MON, from wei, for a progress line. Two places is enough to walk toward. */

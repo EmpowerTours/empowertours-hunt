@@ -1,3 +1,4 @@
+import { addCapUsd } from "@/lib/cota/add-loss";
 import {
   addLossUsd,
   describePositions,
@@ -5,6 +6,8 @@ import {
 } from "@/lib/cota/venue/position-view";
 import type { OpenPositionFrame } from "@/lib/cota/venue/frames";
 import { NextResponse } from "next/server";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
+import { venueClosedResponse } from "@/lib/cota/sunset-response";
 import { postOnlyResponse } from "@/lib/cota/post-only";
 import { z } from "zod";
 import { AuthError, requirePlayer } from "@/lib/auth";
@@ -12,6 +15,7 @@ import { prisma } from "@/lib/db/prisma";
 import { loadPerpKey } from "@/lib/cota/keystore";
 import { executableMarket, planOpen } from "@/lib/cota/order";
 import { placeOrder } from "@/lib/cota/venue/client";
+import { realMoneyAllowed, realMoneyClosedBody } from "@/lib/cota/real-money";
 import { readMark } from "@/lib/cota/venue/market-data";
 import type { AccountSnapshot } from "@/lib/cota/venue/frames";
 import {
@@ -69,6 +73,11 @@ const Input = z.object({
 export async function POST(req: Request) {
   try {
     const player = await requirePlayer(req);
+    if (!realMoneyAllowed(player.walletAddress)) {
+      return NextResponse.json(realMoneyClosedBody(), { status: 403 });
+    }
+    // Signed in and allowed, and still no: Perpl is closing (lib/cota/sunset.ts).
+    if (PERPL_CLOSED_TO_NEW_ORDERS) return venueClosedResponse();
     const parsed = Input.safeParse(await req.json());
     if (!parsed.success) {
       return NextResponse.json({ error: "bad request" }, { status: 400 });
@@ -199,7 +208,7 @@ export async function POST(req: Request) {
     }
     if (addLoss > 0 && venueAccount) {
       const freeUsd = (venueAccount.balance - venueAccount.locked) / 1e6;
-      const capUsd = (freeUsd - addLoss * 1.1 - 0.25) * leverageX;
+      const capUsd = addCapUsd(freeUsd, addLoss, leverageX);
       if (capUsd <= 0) {
         return NextResponse.json({
           allowed: false,
@@ -276,6 +285,7 @@ export async function POST(req: Request) {
     const agentOrderId = newAgentOrderId();
 
     const result = await placeOrder({
+      ownerWallet: player.walletAddress,
       apiKey: cred.apiKey,
       secretHex: cred.secretHex,
       market,

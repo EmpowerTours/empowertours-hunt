@@ -1,6 +1,10 @@
 "use client";
 
+import { RealMoneyGate } from "@/components/cota/RealMoneyAccess";
+
 import { useCallback, useEffect, useState } from "react";
+import { PerplSunsetPage } from "@/components/cota/PerplSunsetNotice";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
 import { useLocale } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
 import { Button, Note, Panel, Pill } from "@/components/ui/primitives";
@@ -8,6 +12,7 @@ import { SignInPrompt } from "@/components/auth/SignInPrompt";
 import { LanguageSwitch } from "@/components/hunt/LanguageSwitch";
 import { signInAccount } from "@/lib/auth/passkey";
 import { formatAusd, publicClient } from "@/lib/cota/swap";
+import { clearPending } from "@/lib/cota/pending-deposit";
 import {
   AUSD_ABI,
   AUSD_ADDRESS,
@@ -106,7 +111,7 @@ const T = {
   },
 } as const;
 
-export default function DepositPage() {
+function DepositPageInner() {
   const lang: Lang = useLocale() === "es" ? "es" : "en";
   const t = T[lang];
   const auth = useAuthSlot();
@@ -211,9 +216,12 @@ export default function DepositPage() {
     try {
       const { account } = await signInAccount();
       const res = await fundPerpl(account, amt);
+      // A deposit made by hand settles any swap Invest was waiting to deposit,
+      // so a later press cannot deposit the same AUSD a second time.
+      clearPending(account.address);
       setAction(res.action);
       setTxHash(res.txHash);
-      setAmountDone(amt);
+      setAmountDone(res.amount6dp);
       setPhase("done");
       void refreshBalance();
       // The deposit has landed; the money is safe whatever happens next. A
@@ -415,5 +423,16 @@ export default function DepositPage() {
         </>
       )}
     </main>
+  );
+}
+
+/** Founder-only while real-money Cota is closed; see lib/cota/real-money.ts. */
+export default function DepositPage() {
+  const sunsetLang = useLocale() === "es" ? "es" : "en";
+  if (PERPL_CLOSED_TO_NEW_ORDERS) return <PerplSunsetPage lang={sunsetLang} />;
+  return (
+    <RealMoneyGate>
+      <DepositPageInner />
+    </RealMoneyGate>
   );
 }

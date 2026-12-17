@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
+import { venueClosedResponse } from "@/lib/cota/sunset-response";
 import { postOnlyResponse } from "@/lib/cota/post-only";
 import { z } from "zod";
 import { AuthError, requirePlayer } from "@/lib/auth";
@@ -10,6 +12,7 @@ import {
   type MarketSnapshot,
 } from "@/lib/cota/propose";
 import { MON_MARKET } from "@/lib/cota/order";
+import { realMoneyAllowed, realMoneyClosedBody } from "@/lib/cota/real-money";
 import { readMark } from "@/lib/cota/venue/market-data";
 import { boundFromRow } from "@/lib/cota/bound";
 import { type DayState } from "@/lib/cota/enforce";
@@ -44,6 +47,11 @@ const Input = z.object({
 export async function POST(req: Request) {
   try {
     const player = await requirePlayer(req);
+    if (!realMoneyAllowed(player.walletAddress)) {
+      return NextResponse.json(realMoneyClosedBody(), { status: 403 });
+    }
+    // Signed in and allowed, and still no: Perpl is closing (lib/cota/sunset.ts).
+    if (PERPL_CLOSED_TO_NEW_ORDERS) return venueClosedResponse();
     const parsed = Input.safeParse(await req.json().catch(() => ({})));
     const digest = parsed.success ? parsed.data.digest : undefined;
 
@@ -90,9 +98,7 @@ export async function POST(req: Request) {
         priceUsd,
         ...(hist
           ? {
-              recentCloses: hist.closes.map((n) =>
-                Number(n.toPrecision(6)),
-              ),
+              recentCloses: hist.closes.map((n) => Number(n.toPrecision(6))),
               historyHours: hist.hours,
               ...(hist.changePct === null
                 ? {}

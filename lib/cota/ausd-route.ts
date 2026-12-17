@@ -14,10 +14,11 @@
 // one that failed after sending is reported, never retried.
 // ---------------------------------------------------------------------------
 
-import type { Hex, LocalAccount } from "viem";
+import type { Address, Hex, LocalAccount } from "viem";
 import {
   SWAP_ABI,
   SWAP_ADDRESS,
+  minOut,
   publicClient,
   swapMonToAusdViaDesk,
 } from "./swap";
@@ -73,6 +74,37 @@ export async function quoteAusdRoutes(monWei: bigint): Promise<RouteQuotes> {
   return { v4, desk, deskAvailable };
 }
 
+/**
+ * Quotes for the routes THIS wallet can actually run.
+ *
+ * The desk's quote is public but its acceptance is per wallet: on 2026-12-07
+ * the desk quoted more than the pool, then refused the wallet with "address
+ * cap", and the swap ran on the pool for less. A price the hunter cannot get is
+ * not a quote, so when the desk would win it is simulated from this wallet
+ * first (a free eth_call) and dropped if it refuses.
+ */
+export async function quoteExecutableRoutes(
+  owner: Address,
+  monWei: bigint,
+): Promise<RouteQuotes> {
+  const q = await quoteAusdRoutes(monWei);
+  if (q.desk === null || q.desk <= 0n) return q;
+  if (q.v4 !== null && q.v4 >= q.desk) return q; // the desk would not be picked
+  try {
+    await publicClient().simulateContract({
+      account: owner,
+      address: SWAP_ADDRESS,
+      abi: SWAP_ABI,
+      functionName: "swap",
+      args: [minOut(q.desk)],
+      value: monWei,
+    });
+    return q;
+  } catch {
+    return { ...q, desk: null };
+  }
+}
+
 export interface AusdSwapResult {
   route: AusdRoute;
   hash: Hex;
@@ -86,16 +118,48 @@ export interface AusdRunners {
   desk: (onSent: (h: Hex) => void) => Promise<{ hash: Hex; ausdOut: bigint }>;
 }
 
+/**
+ * The best route's quote came in under the minimum the hunter was shown.
+ * Thrown before anything is signed, so nothing has moved.
+ */
+export class SwapBelowMinimum extends Error {
+  readonly nothingSent = true;
+  constructor(
+    readonly quoted: bigint,
+    readonly minimum: bigint,
+  ) {
+    super(
+      `The swap price moved: it would now pay ${quoted} (6dp) AUSD, under the ${minimum} minimum you were shown. Nothing was sent.`,
+    );
+    this.name = "SwapBelowMinimum";
+  }
+}
+
+export interface SwapOptions {
+  /** Slippage for the on-chain minimum, in bps of the route's own quote. */
+  slippageBps?: number;
+  /**
+   * The least AUSD (6dp) the hunter was shown before confirming. The swap
+   * refuses to run when the live quote is under it, and the v4 transaction's
+   * own minimum is never set below it.
+   */
+  minAusdOut?: bigint;
+}
+
 export async function runAusdSwap(
   monWei: bigint,
   r: AusdRunners,
   onSent?: (route: AusdRoute, h: Hex) => void,
+  opts?: Pick<SwapOptions, "minAusdOut">,
 ): Promise<AusdSwapResult> {
   const choice = chooseRoute(await r.quote(monWei));
   if (choice === null) {
     throw new Error(
       "Neither the Uniswap pool nor the desk can fill this right now.",
     );
+  }
+  if (opts?.minAusdOut && choice.ausdOut < opts.minAusdOut) {
+    throw new SwapBelowMinimum(choice.ausdOut, opts.minAusdOut);
   }
   const attempt = async (route: AusdRoute) => {
     let sent = false;
@@ -125,6 +189,11 @@ export async function runAusdSwap(
     ) {
       throw e;
     }
+    // The pool pays less than the desk did; say so before signing if that is
+    // now under the minimum the hunter was shown.
+    if (opts?.minAusdOut && quotes.v4 < opts.minAusdOut) {
+      throw new SwapBelowMinimum(quotes.v4, opts.minAusdOut);
+    }
     return attempt("v4");
   }
 }
@@ -134,14 +203,23 @@ export function swapMonToAusd(
   account: LocalAccount,
   monWei: bigint,
   onSent?: (route: AusdRoute, h: Hex) => void,
+  opts?: SwapOptions,
 ): Promise<AusdSwapResult> {
   return runAusdSwap(
     monWei,
     {
-      quote: quoteAusdRoutes,
-      v4: (s) => swapMonToAusdViaV4({ account, monWei, onSent: s }),
+      quote: (m) => quoteExecutableRoutes(account.address, m),
+      v4: (s) =>
+        swapMonToAusdViaV4({
+          account,
+          monWei,
+          onSent: s,
+          slippageBps: opts?.slippageBps,
+          floorAusd: opts?.minAusdOut,
+        }),
       desk: (s) => swapMonToAusdViaDesk(account, monWei, s),
     },
     onSent,
+    opts,
   );
 }
