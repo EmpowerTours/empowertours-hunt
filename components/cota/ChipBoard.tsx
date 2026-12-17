@@ -25,6 +25,7 @@ import {
   type HistoryEntry,
   type RoundView,
 } from "./chipboardState";
+import { ChipBoardName } from "./ChipBoardName";
 import css from "./ChipBoard.module.css";
 
 // ---------------------------------------------------------------------------
@@ -1130,6 +1131,11 @@ export function ChipBoard() {
             <div className={css.empty}>{t.emptyBoard}</div>
           )}
           <div className={css.note}>{t.lbNote(q, myRounds)}</div>
+          <ChipBoardName
+            lang={lang}
+            ready={conn === "live"}
+            onSaved={() => setLbAt((n) => n + 1)}
+          />
         </div>
         <div>
           <h3>{t.yourRounds}</h3>

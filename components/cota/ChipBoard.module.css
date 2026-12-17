@@ -373,3 +373,59 @@
     margin-left: 0;
   }
 }
+
+/* The player's public name, under the standings (ChipBoardName.tsx). */
+.name {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--edge);
+}
+.name label {
+  font: 500 11px var(--f-num);
+  color: var(--muted);
+}
+.nameRow {
+  display: flex;
+  gap: 6px;
+}
+.nameRow input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 8px;
+  font: 500 13px var(--f-num);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.nameRow input:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 1px;
+}
+.nameRow button {
+  min-height: 36px;
+  padding: 0 12px;
+  font: 700 12px var(--f-num);
+  color: var(--marigold);
+  background: transparent;
+  border: 1px solid var(--marigold);
+  border-radius: 6px;
+}
+.nameState {
+  font: 500 11px var(--f-num);
+  color: var(--muted);
+  min-height: 14px;
+}
+.nameHide {
+  align-self: flex-start;
+  padding: 0;
+  font: 500 11px var(--f-num);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+}
