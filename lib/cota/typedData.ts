@@ -57,8 +57,15 @@ export const COTA_TYPES = {
   ],
 } as const;
 
-/** Venues a Cota may name. Adding one is a deliberate act, not a string. */
-export const COTA_VENUES = ["perpl"] as const;
+/**
+ * Venues a Cota may name. Adding one is a deliberate act, not a string.
+ *
+ * "hyperliquid" was added 2026-12-16, when Perpl announced it was closing
+ * (trading ends 2026-12-17). "perpl" stays so Cotas already signed for it still
+ * validate and can still be read and revoked; nothing new should be signed
+ * against it.
+ */
+export const COTA_VENUES = ["hyperliquid", "perpl"] as const;
 export type CotaVenue = (typeof COTA_VENUES)[number];
 
 export function isCotaVenue(v: string): v is CotaVenue {

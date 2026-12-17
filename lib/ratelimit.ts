@@ -35,6 +35,7 @@ export type LimitName =
   | "spawnScan"
   | "register"
   | "cota"
+  | "chipboard"
   | "browse"
   | "admin";
 
@@ -148,6 +149,14 @@ const LIMITS: Record<LimitName, LimitSpec> = {
     perPlayer: { tokens: 10, windowSeconds: 300 },
     perIp: { tokens: 30, windowSeconds: 300 },
     failClosed: true,
+  },
+  // Chip Board game traffic (token mint, leaderboard). Generous because a round
+  // fetches on connect and on every result. Fails open: chips have no value, and
+  // a Redis blip refusing a game screen protects nothing.
+  chipboard: {
+    perPlayer: { tokens: 60, windowSeconds: 60 },
+    perIp: { tokens: 180, windowSeconds: 60 },
+    failClosed: false,
   },
   // Reading the hunt list. IP-only, because browsing is the one public path
   // that must work BEFORE anybody has an identity — it is what a person sees

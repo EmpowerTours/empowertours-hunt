@@ -467,6 +467,18 @@ export default function CotaPage() {
           </a>
         </div>
 
+        {/* Chip Board: the free play-chip game. Outside every leash or live-money
+            condition — it needs no AUSD, no Perpl account and no wallet action,
+            so anyone who opens Cota can play it. */}
+        <a
+          href="/cota/chips"
+          className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
+        >
+          {lang === "es"
+            ? "Chip Board: juega con fichas, gratis →"
+            : "Chip Board: play with chips, free →"}
+        </a>
+
         {/* Spot sits apart from the Perpl ladder, deliberately.
             Everything above is the Perpl ladder: get AUSD, fund an account,
             enrol a key, trade under a leash. Spot needs none of it — no AUSD, no

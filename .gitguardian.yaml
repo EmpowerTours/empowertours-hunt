@@ -1,0 +1,6 @@
+version: 2
+secret:
+  # Committed test vectors: tokens signed with a secret that starts TEST-ONLY,
+  # which the game server and the web app both refuse to run with.
+  ignored_paths:
+    - "services/chipboard/internal/auth/testdata/token_vectors.json"

@@ -36,14 +36,9 @@ describe("every signed field moves the digest", () => {
   const base = cotaDigest(message());
 
   const variants: Array<[string, CotaMessage]> = [
-    // COTA_VENUES currently has one member, so the type alone rules this out
-    // and the cast is what lets the property be tested at all. It is worth
-    // testing anyway: adding a second venue is described as a deliberate act,
-    // and this is the assertion that must still hold on the day someone does.
-    [
-      "venue",
-      { ...message(), venue: "kuru" } as unknown as CotaMessage,
-    ],
+    // Two real venues, so a Cota signed for one can never stand in for the
+    // other: the same limits on Perpl and on Hyperliquid are two agreements.
+    ["venue", message({ venue: "hyperliquid" })],
     ["markets", message({ markets: ["ETH"] })],
     ["markets length", message({ markets: ["BTC", "ETH"] })],
     ["empty markets", message({ markets: [] })],

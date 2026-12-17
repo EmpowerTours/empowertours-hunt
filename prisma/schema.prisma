@@ -210,6 +210,7 @@ model Player {
   agentDecisions  CotaAgentDecision[]
   cotaNotes       CotaNote[]
   auroraAddresses AuroraDepositAddress[]
+  cotasProfile    CotasProfile?
 
   @@index([turboUsername])
   @@index([active, suspendedAt])
@@ -1800,4 +1801,19 @@ model AuroraDepositAddress {
 
   @@unique([playerId, depositChain, destinationAsset])
   @@index([depositAddress])
+}
+
+/// A player's public name on Cota boards (Chip Board now; Cota Práctica when it ships,
+/// which reuses this table — its own migration must then drop its CREATE TABLE).
+model CotasProfile {
+  player   Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  playerId String @id
+
+  /// 3-16 of [A-Za-z0-9_], unique case-insensitively (stored lowercased in
+  /// aliasKey, shown as typed).
+  alias    String
+  aliasKey String  @unique
+  listed   Boolean @default(false)
+
+  updatedAt DateTime @updatedAt
 }
