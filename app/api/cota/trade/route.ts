@@ -6,6 +6,8 @@ import {
 } from "@/lib/cota/venue/position-view";
 import type { OpenPositionFrame } from "@/lib/cota/venue/frames";
 import { NextResponse } from "next/server";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
+import { venueClosedResponse } from "@/lib/cota/sunset-response";
 import { postOnlyResponse } from "@/lib/cota/post-only";
 import { z } from "zod";
 import { AuthError, requirePlayer } from "@/lib/auth";
@@ -74,6 +76,8 @@ export async function POST(req: Request) {
     if (!realMoneyAllowed(player.walletAddress)) {
       return NextResponse.json(realMoneyClosedBody(), { status: 403 });
     }
+    // Signed in and allowed, and still no: Perpl is closing (lib/cota/sunset.ts).
+    if (PERPL_CLOSED_TO_NEW_ORDERS) return venueClosedResponse();
     const parsed = Input.safeParse(await req.json());
     if (!parsed.success) {
       return NextResponse.json({ error: "bad request" }, { status: 400 });

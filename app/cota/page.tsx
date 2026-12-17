@@ -6,6 +6,8 @@ import {
 } from "@/components/cota/RealMoneyAccess";
 
 import Link from "next/link";
+import { PerplSunsetNotice } from "@/components/cota/PerplSunsetNotice";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
 import { trackActivation, trackCoreAction } from "@/components/analytics/track";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -352,7 +354,9 @@ export default function CotaPage() {
           both, with the hunter's actual numbers instead of a general warning —
           and a general warning above a specific one is read as neither. */}
       {/* The one control. Everything else on this page is now behind it. */}
-      {realMoney === "closed" ? (
+      {PERPL_CLOSED_TO_NEW_ORDERS ? (
+        <PerplSunsetNotice lang={lang} />
+      ) : realMoney === "closed" ? (
         <RealMoneyClosedNotice />
       ) : realMoney === "loading" ? null : (
         <OneClickPanel lang={lang} />

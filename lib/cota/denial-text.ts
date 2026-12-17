@@ -12,6 +12,7 @@
 // consumers (the Python agent reads it in logs). The browser prefers this table.
 
 import type { DenyReason } from "./enforce";
+import { SUNSET_TEXT } from "./sunset";
 
 /** Refusals raised by app/api/cota/trade before or instead of the gate. */
 export type ExecRefusal =
@@ -19,6 +20,7 @@ export type ExecRefusal =
   | "loss_unverifiable"
   | "size_zero"
   | "forwarding_disabled"
+  | "venue_closed"
   | "account_frozen"
   | "no_collateral"
   | "position_open";
@@ -93,6 +95,10 @@ const TEXT: Record<RefusalReason, Record<Lang, string>> = {
   // wallet (lib/cota/forwarding.ts), which is a transaction Hunt can send
   // itself. So the copy now points at the fix instead of apologising for it,
   // and the trade page puts the button right underneath.
+  venue_closed: {
+    en: `${SUNSET_TEXT.en.body} Nothing was sent and nothing was spent.`,
+    es: `${SUNSET_TEXT.es.body} No se envió nada ni se gastó nada.`,
+  },
   forwarding_disabled: {
     en: "Order forwarding is off on your Perpl account, so the venue can't execute an order from this app. Nothing was sent and nothing was spent, and your Cota is fine. Switch it on below — it's one transaction from your own wallet.",
     es: "El reenvío de órdenes está apagado en tu cuenta de Perpl, así que la casa no puede ejecutar una orden desde esta app. No se envió nada ni se gastó nada, y tu Cota está bien. Actívalo abajo: es una transacción desde tu propia billetera.",

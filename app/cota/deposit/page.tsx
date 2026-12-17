@@ -3,6 +3,8 @@
 import { RealMoneyGate } from "@/components/cota/RealMoneyAccess";
 
 import { useCallback, useEffect, useState } from "react";
+import { PerplSunsetPage } from "@/components/cota/PerplSunsetNotice";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
 import { useLocale } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
 import { Button, Note, Panel, Pill } from "@/components/ui/primitives";
@@ -426,6 +428,8 @@ function DepositPageInner() {
 
 /** Founder-only while real-money Cota is closed; see lib/cota/real-money.ts. */
 export default function DepositPage() {
+  const sunsetLang = useLocale() === "es" ? "es" : "en";
+  if (PERPL_CLOSED_TO_NEW_ORDERS) return <PerplSunsetPage lang={sunsetLang} />;
   return (
     <RealMoneyGate>
       <DepositPageInner />

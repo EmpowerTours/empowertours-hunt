@@ -3,6 +3,8 @@
 import { RealMoneyGate } from "@/components/cota/RealMoneyAccess";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PerplSunsetPage } from "@/components/cota/PerplSunsetNotice";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
 import { useLocale } from "next-intl";
 import type { Hex, TypedDataDefinition } from "viem";
 import { useAuthSlot } from "@/app/providers";
@@ -497,6 +499,8 @@ function CotaEnrollPageInner() {
 
 /** Founder-only while real-money Cota is closed; see lib/cota/real-money.ts. */
 export default function CotaEnrollPage() {
+  const sunsetLang = useLocale() === "es" ? "es" : "en";
+  if (PERPL_CLOSED_TO_NEW_ORDERS) return <PerplSunsetPage lang={sunsetLang} />;
   return (
     <RealMoneyGate>
       <CotaEnrollPageInner />
