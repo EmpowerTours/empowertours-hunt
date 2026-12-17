@@ -6,6 +6,8 @@ import {
 } from "@/components/cota/RealMoneyAccess";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PerplSunsetNotice } from "@/components/cota/PerplSunsetNotice";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
 import { useLocale } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
 import {
@@ -1164,6 +1166,7 @@ export default function TradePage() {
       <a href="/cota" className="text-ink-dim w-fit text-sm hover:underline">
         ← {t.back}
       </a>
+      {PERPL_CLOSED_TO_NEW_ORDERS ? <PerplSunsetNotice lang={lang} /> : null}
       <header className="flex items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">{t.title}</h1>

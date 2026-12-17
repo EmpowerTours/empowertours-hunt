@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { PERPL_CLOSED_TO_NEW_ORDERS, VENUE_CLOSED } from "@/lib/cota/sunset";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { loadPerpKey } from "@/lib/cota/keystore";
@@ -329,6 +330,13 @@ export async function POST(req: Request) {
           accepted: result.accepted,
           venue: result.update?.reasonName ?? null,
         });
+        continue;
+      }
+
+      // Perpl is closing. Everything above this line (the closes) still runs;
+      // nothing below it does. See lib/cota/sunset.ts.
+      if (PERPL_CLOSED_TO_NEW_ORDERS) {
+        log({ act: "nothing", why: VENUE_CLOSED });
         continue;
       }
 

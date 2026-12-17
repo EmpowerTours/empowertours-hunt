@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { AuthError, requirePlayer } from "@/lib/auth";
 import { realMoneyAllowed, realMoneyClosedBody } from "@/lib/cota/real-money";
+import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
+import { venueClosedResponse } from "@/lib/cota/sunset-response";
 
 // ---------------------------------------------------------------------------
 // POST /api/cota/enroll/payload — step 1 of Perpl enrolment, proxied.
@@ -35,6 +37,9 @@ export async function POST(req: Request) {
     console.error("[cota/enroll] session read failed", err);
     return NextResponse.json({ error: "server error" }, { status: 500 });
   }
+
+  // Signed in and allowed, and still no: Perpl is closing (lib/cota/sunset.ts).
+  if (PERPL_CLOSED_TO_NEW_ORDERS) return venueClosedResponse();
 
   const origin = process.env.PERPL_ORIGIN;
   if (!origin) {
