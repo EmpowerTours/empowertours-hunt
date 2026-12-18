@@ -36,6 +36,7 @@ export type LimitName =
   | "register"
   | "cota"
   | "chipboard"
+  | "hourly"
   | "browse"
   | "admin";
 
@@ -157,6 +158,14 @@ const LIMITS: Record<LimitName, LimitSpec> = {
     perPlayer: { tokens: 60, windowSeconds: 60 },
     perIp: { tokens: 180, windowSeconds: 60 },
     failClosed: false,
+  },
+  // The hourly board's calls to Mandate. Signing a limit is eight calls and the
+  // screen then reads its status every few seconds, so the bucket is roomy; it
+  // fails closed because some of these calls place real trades.
+  hourly: {
+    perPlayer: { tokens: 60, windowSeconds: 60 },
+    perIp: { tokens: 180, windowSeconds: 60 },
+    failClosed: true,
   },
   // Reading the hunt list. IP-only, because browsing is the one public path
   // that must work BEFORE anybody has an identity — it is what a person sees

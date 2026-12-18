@@ -1,0 +1,329 @@
+/* The approved hourly-board mock (artifact MzTVJ1WdrNEiQwtWpUpWnT), as a
+   phone-width column. Same night palette and faces as the Chip Board. */
+.app {
+  --night: #120a2a;
+  --panel: #1a1038;
+  --panel-2: #22164a;
+  --band: #2b1c5c;
+  --edge: rgba(255, 159, 28, 0.22);
+  --text: #f6efe4;
+  --muted: #b3a7c9;
+  --marigold: #ff9f1c;
+  --rosa: #ff6fb1;
+  --mint: #3ee6a8;
+  --f-display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --f-num: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+  min-height: 100dvh;
+  background: var(--night);
+  color: var(--text);
+  font-family: var(--f-display);
+}
+.screen {
+  box-sizing: border-box;
+  max-width: 430px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: max(20px, env(safe-area-inset-top, 0px)) 18px
+    max(18px, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.back {
+  font: 500 12px var(--f-num);
+  color: var(--muted);
+  text-decoration: none;
+  width: fit-content;
+}
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+.head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+.sub {
+  margin-top: 4px;
+  font: 500 12px var(--f-num);
+  color: var(--marigold);
+}
+.tag {
+  font: 500 12px var(--f-num);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.lead {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.cardHot {
+  border-color: var(--marigold);
+}
+.cardWin {
+  border-color: var(--mint);
+}
+.cardTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+.small {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.row > span:first-child {
+  color: var(--muted);
+}
+.num {
+  font-family: var(--f-num);
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.big {
+  font: 700 40px/1 var(--f-num);
+  font-variant-numeric: tabular-nums;
+}
+.win {
+  color: var(--mint);
+}
+.lose {
+  color: var(--rosa);
+}
+.hot {
+  color: var(--marigold);
+}
+.mono {
+  font: 500 13px/1.5 var(--f-num);
+  word-break: break-all;
+  background: var(--panel-2);
+  border-radius: 8px;
+  padding: 10px;
+}
+.grow {
+  flex: 1;
+}
+.cta,
+.ghost,
+.danger,
+.pill {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+}
+.cta {
+  min-height: 52px;
+  border: 0;
+  background: var(--marigold);
+  color: var(--night);
+  font-weight: 800;
+  font-size: 17px;
+}
+.ghost {
+  min-height: 48px;
+  border: 1px solid rgba(255, 159, 28, 0.4);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 15px;
+}
+.danger {
+  min-height: 52px;
+  border: 1px solid var(--rosa);
+  background: transparent;
+  color: var(--rosa);
+  font-weight: 800;
+  font-size: 16px;
+}
+.cta:disabled,
+.ghost:disabled,
+.danger:disabled,
+.pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.pill {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 159, 28, 0.4);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+.pillOn {
+  border-color: var(--marigold);
+  background: var(--marigold);
+  color: var(--night);
+  font-weight: 800;
+}
+.pillGrow {
+  flex: 1;
+  padding: 0 8px;
+}
+.input {
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 159, 28, 0.4);
+  background: var(--panel-2);
+  color: var(--text);
+  font: 700 16px var(--f-num);
+  padding: 0 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.priceRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font: 500 13px var(--f-num);
+  color: var(--muted);
+}
+.priceRow b {
+  color: var(--text);
+}
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--marigold);
+  border-radius: 12px;
+  padding: 8px;
+}
+.band {
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  background: var(--panel);
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: left;
+}
+.bandOn {
+  background: var(--band);
+}
+.bandNow {
+  outline: 1px solid var(--edge);
+}
+.bandLabel {
+  font: 500 12px var(--f-num);
+  width: 104px;
+}
+.bandBar {
+  flex: 1;
+}
+.bandBar > i {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--marigold);
+}
+.bandChips {
+  font: 700 13px var(--f-num);
+}
+.bandOn .bandChips {
+  color: var(--marigold);
+}
+.step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.stepN,
+.stepState {
+  font: 700 13px var(--f-num);
+  color: var(--muted);
+}
+.stepN {
+  min-width: 18px;
+}
+.stepState {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.stepBody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stepDone .stepN,
+.stepDone .stepState {
+  color: var(--mint);
+}
+.stepNow {
+  border-color: var(--marigold);
+}
+.stepNow .stepN,
+.stepNow .stepState {
+  color: var(--marigold);
+}
+.note {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.center {
+  text-align: center;
+}
+.error {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--rosa);
+}
+.link {
+  font-size: 14px;
+  color: var(--marigold);
+}
+.app :focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}

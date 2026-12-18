@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import { BadRequest, classify, LIMIT, mandateUrl, shapeBody } from "./mandate";
+
+const ME = "0xf2b34F91F67C267f750A2780e71e3733CBe5587A";
+const D = "ab".repeat(32);
+
+describe("classify", () => {
+  it("marks everything that can open a trade", () => {
+    for (const p of [
+      "typed-data",
+      "sign",
+      "hl/agent/payload",
+      "hl/agent/complete",
+      "hl/fee/payload",
+      "hl/fee/complete",
+      "hl/order/payload",
+      "hl/order/complete",
+    ])
+      expect(classify("POST", p)).toEqual({ method: "POST", opens: true });
+  });
+  it("leaves the ways out open", () => {
+    for (const p of [
+      "hl/close/payload",
+      "hl/close/complete",
+      "hl/stop/payload",
+      "hl/stop/complete",
+    ])
+      expect(classify("POST", p)).toEqual({ method: "POST", opens: false });
+    expect(classify("GET", `hl/status/${D}`)).toEqual({
+      method: "GET",
+      opens: false,
+    });
+    expect(classify("GET", `hl/status/0x${D}`)).toEqual({
+      method: "GET",
+      opens: false,
+    });
+    expect(classify("GET", `hl/account/${ME}`)).toEqual({
+      method: "GET",
+      opens: false,
+    });
+  });
+  it("forwards nothing else", () => {
+    for (const [m, p] of [
+      ["POST", "anchor/tx"],
+      ["POST", "hl/status/" + D],
+      ["GET", "typed-data"],
+      ["GET", "hl/status/nope"],
+      ["GET", "hl/account/0x12"],
+      ["GET", "hl/check/" + D],
+      ["GET", `hl/status/${D}/x`],
+      ["GET", "../health"],
+      ["DELETE", "sign"],
+      ["POST", "hl/order"],
+      ["POST", ""],
+    ] as const)
+      expect(classify(m, p)).toBeNull();
+  });
+});
+
+describe("shapeBody", () => {
+  it("sets every term of a new limit but the daily loss, for the caller's own wallet", () => {
+    const out = shapeBody(
+      "typed-data",
+      {
+        account: "0x0000000000000000000000000000000000000001",
+        market: "MON",
+        max_notional_usd: 1e9,
+        max_leverage: 40,
+        max_builder_fee_bps: 0,
+        days: 365,
+        max_daily_loss_usd: 10,
+      },
+      ME,
+    );
+    expect(out).toEqual({
+      account: ME,
+      market: "BTC",
+      max_notional_usd: 100,
+      max_leverage: 3,
+      max_trades_per_day: 6,
+      max_total_trades: 42,
+      max_builder_fee_bps: 2,
+      max_daily_loss_usd: 10,
+      days: 7,
+    });
+  });
+  it("refuses a daily loss that is not on the list", () => {
+    for (const loss of [0, -5, 7, 1000, "abc", undefined])
+      expect(() =>
+        shapeBody("typed-data", { max_daily_loss_usd: loss }, ME),
+      ).toThrow(BadRequest);
+  });
+  const mandate = {
+    account: ME.toLowerCase(),
+    markets: ["BTC"],
+    max_builder_fee_bps: 2,
+    max_notional_usd: 100,
+    max_leverage: 3,
+  };
+  it("stores only a limit for this wallet on this product's terms", () => {
+    expect(
+      shapeBody("sign", { mandate, signature: "0xsig", extra: 1 }, ME),
+    ).toEqual({ mandate, signature: "0xsig" });
+    for (const bad of [
+      { account: "0x0000000000000000000000000000000000000001" },
+      { markets: ["MON"] },
+      { markets: ["BTC", "MON"] },
+      { max_builder_fee_bps: 0 },
+      { max_notional_usd: 101 },
+      { max_leverage: 4 },
+    ])
+      expect(() =>
+        shapeBody(
+          "sign",
+          { mandate: { ...mandate, ...bad }, signature: "0x" },
+          ME,
+        ),
+      ).toThrow(BadRequest);
+    expect(() => shapeBody("sign", { signature: "0x" }, ME)).toThrow(
+      BadRequest,
+    );
+  });
+  it("passes an order's own fields and nothing else", () => {
+    expect(
+      shapeBody(
+        "hl/order/payload",
+        {
+          digest: D,
+          side: "long",
+          notional_usd: 20,
+          leverage: 2,
+          close_at: 5,
+          hold: "yes",
+          market: "MON",
+        },
+        ME,
+      ),
+    ).toEqual({
+      digest: D,
+      side: "long",
+      notional_usd: 20,
+      leverage: 2,
+      close_at: 5,
+      hold: false,
+    });
+  });
+  it("refuses a body that is not an object", () => {
+    for (const bad of [null, [], "x", 3])
+      expect(() => shapeBody("sign", bad, ME)).toThrow(BadRequest);
+  });
+});
+
+describe("mandateUrl", () => {
+  it("needs a real http address and drops a trailing slash", () => {
+    expect(mandateUrl("https://m.example/")).toBe("https://m.example");
+    for (const bad of [undefined, "", "  ", "m.example", "ftp://m"])
+      expect(mandateUrl(bad)).toBeNull();
+    expect(LIMIT.market).toBe("BTC");
+  });
+});

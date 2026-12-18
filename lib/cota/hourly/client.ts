@@ -1,0 +1,283 @@
+"use client";
+
+// The browser half of the hourly board: the calls it makes and the passkey
+// signatures it gives. Every signature is over typed data Mandate built, read
+// back on the screen before the player confirms; the key that signs exists
+// only for the length of one action and is ended in a finally.
+
+import type { LocalAccount } from "viem";
+import { signInAccount } from "@/lib/auth/passkey";
+import type { Side } from "./round";
+import type { FundQuote, Origin } from "./fund";
+import type { TradeResult } from "./venue";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason?: string,
+  ) {
+    super(message);
+  }
+}
+
+async function read<T>(res: Response): Promise<T> {
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    reason?: string;
+  };
+  if (!res.ok)
+    throw new ApiError(
+      body.error ?? "something went wrong",
+      res.status,
+      body.reason,
+    );
+  return body as T;
+}
+
+const get = <T>(url: string) =>
+  fetch(url, { cache: "no-store" }).then((r) => read<T>(r));
+const post = <T>(url: string, body: unknown) =>
+  fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => read<T>(r));
+
+const mandate = (path: string) => `/api/cota/hourly/mandate/${path}`;
+
+export interface Access {
+  open: boolean;
+  reason: "real_money_closed" | "country_blocked" | null;
+  country: string | null;
+  ready: boolean;
+  wallet: string;
+}
+
+export interface OpenOrder {
+  id: string;
+  at: number;
+  close_at: number;
+  hold: boolean;
+  is_buy: boolean;
+  size: number;
+  price: number;
+}
+
+export interface Status {
+  stopped: boolean;
+  key_present: boolean;
+  account_value_usd: number;
+  trades_today: number;
+  lost_today_usd?: number;
+  max_daily_loss_usd?: number;
+  open_orders: OpenOrder[];
+  mandate: { not_after: number };
+}
+
+export const getAccess = () => get<Access>("/api/cota/hourly/access");
+export const getStatus = (digest: string) =>
+  get<Status>(mandate(`hl/status/${digest}`));
+export const getBalance = (wallet: string) =>
+  get<{ account_value_usd: number }>(mandate(`hl/account/${wallet}`)).then(
+    (b) => b.account_value_usd,
+  );
+export const getMarket = (sinceMs?: number) =>
+  get<{ btc: number; trade?: TradeResult | null }>(
+    `/api/cota/hourly/market${sinceMs ? `?since=${sinceMs}` : ""}`,
+  );
+export const getFundQuote = (origin: Origin, amount: number) =>
+  post<FundQuote>("/api/cota/hourly/fund", { origin, amount });
+
+interface Typed {
+  domain: Record<string, unknown>;
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  message: Record<string, unknown>;
+}
+
+const sign = (account: LocalAccount, typed: Typed) =>
+  // Mandate builds the typed data and the verifier reads the same bytes back,
+  // so it is signed exactly as given.
+  account.signTypedData(typed as Parameters<LocalAccount["signTypedData"]>[0]);
+
+/** Run `work` with the passkey's account, and end the key whatever happens. */
+async function withPasskey<T>(
+  work: (account: LocalAccount) => Promise<T>,
+): Promise<T> {
+  const passkey = await signInAccount();
+  try {
+    return await work(passkey.account);
+  } finally {
+    passkey.session.end();
+  }
+}
+
+export type EnrolStep = "limit" | "key" | "fee";
+
+/**
+ * Sign the limit, approve the trading key and approve the fee ceiling: three
+ * signatures under one passkey prompt. `onStep` fires as each one lands.
+ * Returns the limit's digest.
+ */
+export function enrol(
+  lossUsd: number,
+  onStep: (done: EnrolStep) => void,
+): Promise<string> {
+  return withPasskey(async (account) => {
+    const td = await post<{ mandate: unknown; typed_data: Typed }>(
+      mandate("typed-data"),
+      {
+        max_daily_loss_usd: lossUsd,
+      },
+    );
+    const { digest } = await post<{ digest: string }>(mandate("sign"), {
+      mandate: td.mandate,
+      signature: await sign(account, td.typed_data),
+    });
+    onStep("limit");
+    const key = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/agent/payload"),
+      { digest },
+    );
+    await post(mandate("hl/agent/complete"), {
+      digest,
+      attempt: key.attempt,
+      signature: await sign(account, key.typed_data),
+    });
+    onStep("key");
+    const fee = await post<{
+      needed?: boolean;
+      attempt?: string;
+      typed_data?: Typed;
+    }>(mandate("hl/fee/payload"), { digest });
+    if (fee.attempt && fee.typed_data)
+      await post(mandate("hl/fee/complete"), {
+        digest,
+        attempt: fee.attempt,
+        signature: await sign(account, fee.typed_data),
+      });
+    onStep("fee");
+    return digest;
+  });
+}
+
+export interface Placed {
+  id: string;
+  size: number;
+  price: number;
+}
+
+/** Sign and place one trade. Throws ApiError with Mandate's reason when it is refused. */
+export function placeTrade(o: {
+  digest: string;
+  side: Side;
+  notionalUsd: number;
+  leverage: number;
+  closeAtS: number;
+  hold: boolean;
+}): Promise<Placed> {
+  return withPasskey(async (account) => {
+    const p = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/order/payload"),
+      {
+        digest: o.digest,
+        side: o.side,
+        notional_usd: o.notionalUsd,
+        leverage: o.leverage,
+        close_at: o.closeAtS,
+        hold: o.hold,
+      },
+    );
+    const done = await post<
+      Placed & { filled?: boolean; error?: string | null }
+    >(mandate("hl/order/complete"), {
+      digest: o.digest,
+      attempt: p.attempt,
+      signature: await sign(account, p.typed_data),
+    });
+    if (!done.filled)
+      throw new ApiError(
+        done.error || "the exchange did not fill the order",
+        409,
+      );
+    return { id: done.id, size: Number(done.size), price: Number(done.price) };
+  });
+}
+
+/** Sign a sell-now for one open trade. Resolves false when the exchange did not fill it. */
+export function sellNow(digest: string, orderId: string): Promise<boolean> {
+  return withPasskey(async (account) => {
+    const p = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/close/payload"),
+      {
+        digest,
+        order: orderId,
+      },
+    );
+    const out = await post<{ ok: boolean }>(mandate("hl/close/complete"), {
+      digest,
+      attempt: p.attempt,
+      signature: await sign(account, p.typed_data),
+    });
+    return out.ok;
+  });
+}
+
+/** Stop the limit: the trading key is destroyed and revoked on Hyperliquid. */
+export function stopTrading(digest: string): Promise<void> {
+  return withPasskey(async (account) => {
+    const p = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/stop/payload"),
+      { digest },
+    );
+    await post(mandate("hl/stop/complete"), {
+      digest,
+      attempt: p.attempt,
+      signature: await sign(account, p.typed_data),
+    });
+  });
+}
+
+// ------------------------------------------------------------------ what this phone remembers
+
+export interface Pick {
+  orderId: string;
+  side: Side;
+  stakeUsd: number;
+  entry: number;
+  size: number;
+  chips: number[];
+  edges: number[];
+  closesAt: number;
+  hold: boolean;
+  placedAt: number;
+}
+
+export interface Saved {
+  digest?: string;
+  lossUsd?: number;
+  pick?: Pick;
+}
+
+const key = (wallet: string) => `cota.hourly.v1:${wallet.toLowerCase()}`;
+
+export function load(wallet: string): Saved {
+  try {
+    const raw = window.localStorage.getItem(key(wallet));
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Saved)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function save(wallet: string, saved: Saved): void {
+  try {
+    window.localStorage.setItem(key(wallet), JSON.stringify(saved));
+  } catch {
+    // Private mode or a full disk: the board still works for this visit.
+  }
+}
