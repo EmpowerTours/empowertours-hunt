@@ -479,6 +479,18 @@ export default function CotaPage() {
             : "Chip Board: play with chips, free →"}
         </a>
 
+        {/* Hourly board: one pick is one real BTC trade on Hyperliquid. The
+            screen itself says who may open trades (allowlist and country); the
+            server refuses everyone else. */}
+        <a
+          href="/cota/hourly"
+          className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
+        >
+          {lang === "es"
+            ? "Tablero por hora: operaciones reales de BTC →"
+            : "Hourly board: real BTC trades →"}
+        </a>
+
         {/* Spot sits apart from the Perpl ladder, deliberately.
             Everything above is the Perpl ladder: get AUSD, fund an account,
             enrol a key, trade under a leash. Spot needs none of it — no AUSD, no
