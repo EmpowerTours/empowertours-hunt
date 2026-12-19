@@ -172,9 +172,11 @@ export async function qualifyReferralOnVerifiedAction(
           SELECT x."id",
                  (x."referrerId" = x."referredPlayerId") AS self_ref,
                  (x."signupIpHash" IS NOT NULL
+                   AND p."signupIpHash" IS NOT NULL
                    AND x."signupIpHash" = p."signupIpHash") AS same_ip,
                  (x."referrerId" <> x."referredPlayerId"
                    AND NOT (x."signupIpHash" IS NOT NULL
+                            AND p."signupIpHash" IS NOT NULL
                             AND x."signupIpHash" = p."signupIpHash")
                    AND p."active"
                    AND p."suspendedAt" IS NULL) AS eligible

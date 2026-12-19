@@ -26,6 +26,7 @@ describe("referral codes", () => {
     expect(readCookie("a=1; hunt_ref=ABCD2345; b=2", "hunt_ref")).toBe("ABCD2345");
     expect(readCookie("a=1", "hunt_ref")).toBeNull();
     expect(readCookie(null, "hunt_ref")).toBeNull();
+    expect(readCookie("hunt_ref=%", "hunt_ref")).toBeNull();
   });
 });
 

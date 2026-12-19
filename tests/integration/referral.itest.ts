@@ -170,6 +170,17 @@ describe("referral capture at registration", () => {
     expect(row?.referrerId).toBe(referrer.player.id);
   });
 
+  it("ignores a malformed percent-encoded referral cookie and still registers", async () => {
+    const res = await registerNew({
+      keyIndex: 908,
+      ip: nextIp(),
+      cookieRef: "%",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.playerId).toBeTruthy();
+    expect(await db.referral.count()).toBe(0);
+  });
+
   it("ignores an invalid or unknown code and still registers", async () => {
     await referrerWithCode(904, "CDEF2345");
     for (const [i, ref] of ["not a code", "O0O0O0O0", "ZZZZ9999", ""].entries()) {
@@ -263,6 +274,27 @@ describe("qualification on the first verified GPS action", () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0].qualifiedAt).not.toBeNull();
+  });
+
+  it("qualifies when a legacy referrer has no signupIpHash", async () => {
+    const referrer = await referrerWithCode(935, "GHJK2345");
+    expect(referrer.player.signupIpHash).toBeNull();
+    const reg = await registerNew({
+      keyIndex: 936,
+      ip: nextIp(),
+      ref: "GHJK2345",
+    });
+    const friend = await actorFor(reg.body.playerId!, 936);
+    const hunt = await makeHunt({
+      spawnDailyCapWeiPerPlayer: MON.toString(),
+    } as never);
+    await makePlayerHunt(hunt.id, friend.player.id);
+    expect(await collectOne(hunt.id, friend, MON / 10n)).toBe("collected");
+    const row = await db.referral.findUniqueOrThrow({
+      where: { referredPlayerId: friend.player.id },
+    });
+    expect(row.qualifiedAt).not.toBeNull();
+    expect(row.blockedReason).toBeNull();
   });
 
   it("blocks the boost when both signed up from the same network", async () => {

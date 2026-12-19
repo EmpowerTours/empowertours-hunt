@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { Panel } from "@/components/ui/primitives";
 import { trackFeature } from "@/components/analytics/track";
@@ -56,17 +56,46 @@ export function ReferralPanel() {
   const [info, setInfo] = useState<ReferralInfo | null>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const refresh = useCallback((signal?: AbortSignal) => {
     fetch("/api/me/referral", {
       credentials: "same-origin",
-      signal: controller.signal,
+      signal,
     })
       .then((r) => (r.ok ? (r.json() as Promise<ReferralInfo>) : null))
       .then((d) => d && setInfo(d))
       .catch(() => undefined);
-    return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    refresh(controller.signal);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh(controller.signal);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      controller.abort();
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!info || info.boostMon <= 0) return;
+    const controller = new AbortController();
+    const interval = window.setInterval(() => refresh(controller.signal), 60_000);
+    let expiryTimer: number | undefined;
+    if (info.boostEndsAt) {
+      const ms = Date.parse(info.boostEndsAt) - Date.now() + 1_000;
+      if (Number.isFinite(ms) && ms > 0 && ms < 2_147_483_647) {
+        expiryTimer = window.setTimeout(() => refresh(controller.signal), ms);
+      }
+    }
+    return () => {
+      window.clearInterval(interval);
+      if (expiryTimer !== undefined) window.clearTimeout(expiryTimer);
+      controller.abort();
+    };
+  }, [info, refresh]);
 
   if (!info) return null;
 
