@@ -126,13 +126,17 @@ function useNow(everyMs = 1000): number {
   return now;
 }
 
-function Frame({ t, children }: { t: Words; children: React.ReactNode }) {
+function Frame({
+  back,
+  children,
+}: {
+  back: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <div className={css.app}>
       <main className={css.screen}>
-        <a href="/cota" className={css.back}>
-          {t.back}
-        </a>
+        {back}
         {children}
       </main>
     </div>
@@ -923,7 +927,8 @@ function Result({
 
 // ---------------------------------------------------------------- the whole thing
 
-export function HourlyBoard() {
+/** `back` is the way home, rendered by the page: the app's WebView has no back button. */
+export function HourlyBoard({ back }: { back: React.ReactNode }) {
   const lang: Lang = useLocale() === "es" ? "es" : "en";
   const t = TEXT[lang];
   const auth = useAuthSlot();
@@ -987,11 +992,11 @@ export function HourlyBoard() {
   );
 
   if (auth.status === "loading" || (signedIn && access === null))
-    return <Frame t={t}>{null}</Frame>;
+    return <Frame back={back}>{null}</Frame>;
 
   if (!signedIn || !wallet) {
     return (
-      <Frame t={t}>
+      <Frame back={back}>
         <Head title={t.signedOutTitle} sub={t.boardSub} />
         <p className={css.lead}>{t.signedOutBody}</p>
         <div className={css.grow} />
@@ -1016,7 +1021,7 @@ export function HourlyBoard() {
   if (digest && pick) {
     if (trade?.closed) {
       return (
-        <Frame t={t}>
+        <Frame back={back}>
           <Result
             t={t}
             digest={digest}
@@ -1032,7 +1037,7 @@ export function HourlyBoard() {
       );
     }
     return (
-      <Frame t={t}>
+      <Frame back={back}>
         <OpenTrade
           t={t}
           lang={lang}
@@ -1056,7 +1061,7 @@ export function HourlyBoard() {
           ? COUNTRY_BLOCKED_TEXT[lang]
           : t.closedMoney;
     return (
-      <Frame t={t}>
+      <Frame back={back}>
         <Head title={t.boardTitle} sub={t.boardSub} />
         <div className={css.card} role="status" data-testid="hourly-closed">
           <div className={css.small}>{why}</div>
@@ -1071,16 +1076,16 @@ export function HourlyBoard() {
 
   if (funding || (!digest && balance !== null && balance < MIN_TRADE_USD)) {
     return (
-      <Frame t={t}>
+      <Frame back={back}>
         <Fund t={t} balance={balance} onDone={() => setFunding(false)} />
       </Frame>
     );
   }
 
   if (!digest || limitGone) {
-    if (!digest && balance === null) return <Frame t={t}>{null}</Frame>;
+    if (!digest && balance === null) return <Frame back={back}>{null}</Frame>;
     return (
-      <Frame t={t}>
+      <Frame back={back}>
         <Sign
           t={t}
           onSigned={(d, lossUsd) => update({ digest: d, lossUsd })}
@@ -1091,7 +1096,7 @@ export function HourlyBoard() {
   }
 
   return (
-    <Frame t={t}>
+    <Frame back={back}>
       <Board
         t={t}
         digest={digest}

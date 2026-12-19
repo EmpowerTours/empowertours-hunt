@@ -4,7 +4,6 @@ export type Lang = "en" | "es";
 
 export const TEXT = {
   en: {
-    back: "← Cota",
     brand: "Cota",
     signedOutTitle: "Cota Hourly Board",
     signedOutBody:
@@ -134,7 +133,6 @@ export const TEXT = {
     of: "of",
   },
   es: {
-    back: "← Cota",
     brand: "Cota",
     signedOutTitle: "Tablero por Hora de Cota",
     signedOutBody:

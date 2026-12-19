@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { HourlyBoard } from "@/components/cota/hourly/HourlyBoard";
+import css from "@/components/cota/hourly/Hourly.module.css";
 
 // Cota Hourly Board: one pick is one real BTC trade on Hyperliquid, inside a
 // limit the player signed. See components/cota/hourly/HourlyBoard.tsx.
@@ -16,7 +17,13 @@ export default function HourlyPage() {
     <>
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link rel="stylesheet" href={FONTS} precedence="default" />
-      <HourlyBoard />
+      <HourlyBoard
+        back={
+          <a href="/cota" className={css.back}>
+            ← Cota
+          </a>
+        }
+      />
     </>
   );
 }
