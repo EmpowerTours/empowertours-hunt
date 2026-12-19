@@ -212,6 +212,19 @@ model Player {
   auroraAddresses AuroraDepositAddress[]
   cotasProfile    CotasProfile?
 
+  /// Short public code this player shares in their invite link (?ref=CODE).
+  /// Null until first needed; generated lazily by lib/referral and unique.
+  referralCode String? @unique
+
+  /// Keyed hash (HMAC) of the IP this player registered from. Never the raw
+  /// IP. Used only to refuse a referral boost when the referrer and the
+  /// referred player signed up from the same network. Null for players who
+  /// registered before this existed.
+  signupIpHash String?
+
+  referralsMade     Referral[] @relation("Referrer")
+  referredBy        Referral?  @relation("Referred")
+
   @@index([turboUsername])
   @@index([active, suspendedAt])
 }
@@ -1816,4 +1829,41 @@ model CotasProfile {
   listed   Boolean @default(false)
 
   updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// REFERRALS
+//
+// One row per referred player, written at registration when the signup carried
+// a valid ?ref= code. The row is decided exactly once, on the referred
+// player's first verified GPS action (a cache find or a spawn collect):
+// either qualifiedAt is set and the referrer gets +1 MON on their rolling 24h
+// spawn cap until boostExpiresAt, or blockedReason says why not.
+// ---------------------------------------------------------------------------
+model Referral {
+  id String @id @default(cuid())
+
+  referrer   Player @relation("Referrer", fields: [referrerId], references: [id])
+  referrerId String
+
+  // Unique: a player can be referred by at most one person, ever.
+  referred         Player @relation("Referred", fields: [referredPlayerId], references: [id])
+  referredPlayerId String @unique
+
+  /// Keyed hash of the referred player's signup IP. See Player.signupIpHash.
+  signupIpHash String?
+
+  createdAt DateTime @default(now())
+
+  /// When the first verified GPS action decided this referral, qualified or not.
+  decidedAt DateTime?
+
+  qualifiedAt    DateTime?
+  /// qualifiedAt + 24h. The boost counts only while this is in the future.
+  boostExpiresAt DateTime?
+
+  /// "same_ip" | "self" | "referrer_ineligible" | "not_first_action"
+  blockedReason String?
+
+  @@index([referrerId, boostExpiresAt])
 }

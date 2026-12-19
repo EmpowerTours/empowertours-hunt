@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { Button, LinkButton } from "@/components/ui/primitives";
 import { formatMon, ipfsUrl, turboProgressPercent, weiOrZero } from "./format";
 import type { ClaimFound } from "./types";
+import { ShareOnX } from "@/components/share/ShareOnX";
 
 /* ---------------------------------------------------------------------------
    The reward moment.
@@ -141,6 +142,8 @@ export function FindReveal({
             {t("back")}
           </Button>
           <LinkButton href="/hunt/wallet">{t("viewProgress")}</LinkButton>
+          {/* Generic text only: never the cache label, photo or place. */}
+          <ShareOnX moment="cache" className="text-phosphor" />
         </div>
       </div>
     </div>

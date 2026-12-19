@@ -6,6 +6,9 @@ import { verifyRegistrationSignature } from "@/lib/auth/eip712";
 import { issueSession, sessionCookieHeader } from "@/lib/auth/mera";
 import { checkLimit } from "@/lib/ratelimit";
 import { verifyCaptcha, captchaConfigured } from "@/lib/auth/captcha";
+import { REFERRAL_COOKIE, readCookie } from "@/lib/referral/code";
+import { hashIp } from "@/lib/referral/ip";
+import { attachReferral } from "@/lib/referral/referral";
 
 // ---------------------------------------------------------------------------
 // Open registration.
@@ -54,6 +57,12 @@ const RegisterInput = z.object({
   // the captcha still parses; whether a MISSING token is acceptable is decided
   // by verifyCaptcha, which rejects it once a secret is configured.
   captchaToken: z.string().max(2048).optional(),
+  // Referral code from an invite link. Deliberately NOT part of the signed
+  // registration message, and deliberately unvalidated here: a malformed code
+  // is ignored by attachReferral rather than failing the signup. Unsigned is
+  // fine because a referral grants nothing until the referred player walks to
+  // a verified GPS action, and it can only ever be attached to a NEW account.
+  ref: z.string().max(64).optional(),
 });
 
 export async function POST(req: Request) {
@@ -123,6 +132,8 @@ export async function POST(req: Request) {
     let playerId: string;
     let active: boolean;
     let suspended: boolean;
+    let wasCreated = false;
+    const signupIpHash = hashIp(ip);
 
     if (existing) {
       // Idempotent. Re-registering is not an error — a player who reinstalls
@@ -141,12 +152,14 @@ export async function POST(req: Request) {
             turboUsername:
               input.turboUsername.length > 0 ? input.turboUsername : null,
             displayName: input.displayName ?? null,
+            signupIpHash,
           },
           select: { id: true, active: true, suspendedAt: true },
         });
         playerId = created.id;
         active = created.active;
         suspended = created.suspendedAt !== null;
+        wasCreated = true;
       } catch (e) {
         if (isUniqueViolation(e)) {
           // Either two registrations for this wallet raced (fine — re-read),
@@ -167,6 +180,20 @@ export async function POST(req: Request) {
         } else {
           throw e;
         }
+      }
+    }
+
+    // A referral is recorded only for an account this request CREATED. An
+    // existing player re-registering cannot be referred after the fact.
+    if (wasCreated) {
+      const ref =
+        input.ref ?? readCookie(req.headers.get("cookie"), REFERRAL_COOKIE);
+      if (ref) {
+        await attachReferral({
+          referredPlayerId: playerId,
+          code: ref,
+          signupIpHash,
+        });
       }
     }
 

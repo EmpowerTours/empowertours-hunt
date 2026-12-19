@@ -38,6 +38,8 @@ export type Feature =
   | "autonomy_granted"
   | "kimi_suggestion"
   | "private_note"
+  // A player tapped "Share on X" after a claim, find or collect.
+  | "x_share"
   | "swap_mon_to_ausd"
   | "swap_usdc_to_ausd"
   | "results_viewed"

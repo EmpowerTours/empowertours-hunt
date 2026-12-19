@@ -6,6 +6,7 @@ import { useLocale } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
 import { inAppWebView } from "@/lib/app-shell";
 import { thumbSrcSet, thumbUrl } from "@/lib/editions/thumb";
+import { ShareOnX } from "@/components/share/ShareOnX";
 
 // ---------------------------------------------------------------------------
 // The claim screen. The song title is the button.
@@ -241,6 +242,9 @@ export default function DimePage() {
               transaction happen", not "what do I now own". The wallet shows
               the record with its cover, which is the thing worth coming back
               to and the only reason any of them would. */}
+          <div className="mt-2 w-full">
+            <ShareOnX moment="dime" className="text-[#E4007C]" />
+          </div>
           <Link
             href="/hunt/wallet"
             className="mt-2 min-h-11 rounded-full border border-current px-5 py-2 text-sm font-medium"

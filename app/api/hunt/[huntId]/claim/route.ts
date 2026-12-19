@@ -13,6 +13,7 @@ import {
 } from "@/lib/hunt/validator";
 import { creditForFind } from "@/lib/hunt/credit";
 import { readTierPriceWei } from "@/lib/hunt/cohort";
+import { qualifyReferralOnVerifiedAction } from "@/lib/referral/referral";
 
 // THIS ROUTE IS A LOCATION ORACLE UNLESS IT IS CAREFUL.
 //
@@ -338,6 +339,12 @@ export async function POST(
                 },
               });
             }
+
+            // Referral: this accepted find may be the referred player's first
+            // verified GPS action. Runs BEFORE the audit row below is written,
+            // so "first" is decided on the attempts that came before it, and
+            // inside this transaction so it commits or rolls back with the find.
+            await qualifyReferralOnVerifiedAction(tx, player.id, serverNow);
 
             // The audit row, with the FINAL outcome, in the SAME transaction as
             // the find it describes. Written before the ceilings it used to say

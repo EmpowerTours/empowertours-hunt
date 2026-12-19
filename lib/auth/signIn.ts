@@ -21,6 +21,7 @@ import {
 } from "./messages";
 import { SESSION_STATEMENT } from "./typedData";
 import { getCaptchaToken } from "@/lib/auth/turnstile";
+import { storedReferralCode } from "@/lib/referral/capture";
 
 // ---------------------------------------------------------------------------
 // Passkey -> signature -> session. This is the browser half the server has been
@@ -151,6 +152,8 @@ async function establishSession(passkey: PasskeyAccount): Promise<void> {
   // sees this, so the cost falls on identity creation, which is the thing being
   // rationed. Null when no site key is configured.
   const captchaToken = await getCaptchaToken();
+  // Invite code remembered from ?ref=, if this browser arrived through one.
+  const referralCode = storedReferralCode();
 
   const registered = await fetch("/api/register", {
     method: "POST",
@@ -163,6 +166,9 @@ async function establishSession(passkey: PasskeyAccount): Promise<void> {
       nonce: regNonce,
       signature: regSignature,
       ...(captchaToken === null ? {} : { captchaToken }),
+      // Invite code remembered from ?ref=. The server also reads the cookie;
+      // sending it here covers browsers that kept only localStorage.
+      ...(referralCode === null ? {} : { ref: referralCode }),
     }),
   });
 

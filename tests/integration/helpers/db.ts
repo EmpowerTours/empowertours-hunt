@@ -13,6 +13,7 @@ export const db = new PrismaClient();
 // passing for the wrong reasons.
 const TABLES = [
   "AdminAction",
+  "Referral",
   "Payout",
   // EditionClaim before Edition: the claim is the child.
   "EditionClaim",

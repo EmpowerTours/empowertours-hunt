@@ -20,6 +20,7 @@ import {
   type ClaimPhase,
 } from "@/components/hunt/ClaimButton";
 import { FindReveal } from "@/components/hunt/FindReveal";
+import { ShareOnX } from "@/components/share/ShareOnX";
 import { FixReadout } from "@/components/hunt/FixReadout";
 import {
   EditionCard,
@@ -154,6 +155,7 @@ export function HuntScreen({ huntId }: { huntId: string }) {
   const tGps = useTranslations("gps");
   const tHunt = useTranslations("hunt");
   const tNav = useTranslations("nav");
+  const tWallet = useTranslations("wallet");
   const tRefusal = useTranslations("refusal");
   const [collectingId, setCollectingId] = useState<string | null>(null);
   const [collectNote, setCollectNote] = useState<{
@@ -614,7 +616,9 @@ export function HuntScreen({ huntId }: { huntId: string }) {
     if (collectNote === null) return;
     const id = window.setTimeout(
       () => setCollectNote(null),
-      collectNote.tone === "success" ? 6_000 : 9_000,
+      // A successful collect now carries a Share on X button, so it stays
+      // long enough to tap it. Held payouts keep their longer reason text.
+      collectNote.tone === "success" ? 15_000 : 9_000,
     );
     return () => window.clearTimeout(id);
   }, [collectNote]);
@@ -857,6 +861,19 @@ export function HuntScreen({ huntId }: { huntId: string }) {
             <div className="text-ink mt-1 text-base leading-snug font-semibold">
               {collectNote.text}
             </div>
+            {collectNote.tone === "success" ? (
+              <div className="mt-3 flex items-center gap-2">
+                <ShareOnX moment="spawn" className="text-spawn" />
+                <button
+                  type="button"
+                  onClick={() => setCollectNote(null)}
+                  aria-label={tWallet("close")}
+                  className="text-ink-dim min-h-12 shrink-0 rounded-2xl px-3 text-xl"
+                >
+                  &times;
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
