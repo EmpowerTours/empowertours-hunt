@@ -110,6 +110,186 @@ function Field({
   );
 }
 
+/**
+ * The "All the steps" list on the Cota hub.
+ *
+ * One flat stack of twelve identical centred buttons became four labelled
+ * groups of left-aligned rows, with one arrow per row on the right. What still
+ * works today (the boards, spot, getting AUSD, results) comes first; the Perpl
+ * screens sit last and dimmed, because Perpl is closing.
+ */
+function CotaSteps({ lang }: { lang: "es" | "en" }) {
+  const es = lang === "es";
+  const groups: {
+    label: string;
+    items: {
+      href: string;
+      title: string;
+      sub?: string;
+      warn?: string;
+      muted?: boolean;
+    }[];
+  }[] = [
+    {
+      label: es ? "Jugar y operar" : "Play and trade",
+      items: [
+        {
+          href: "/cota/hourly",
+          title: es ? "Tablero por hora" : "Hourly board",
+          sub: es ? "Operaciones reales de BTC" : "Real BTC trades",
+        },
+        {
+          href: "/cota/chips",
+          title: "Chip Board",
+          sub: es ? "Juega con fichas, gratis" : "Play with chips, free",
+        },
+        {
+          href: "/cota/spot",
+          title: "Spot: MON ↔ USDC",
+          sub: es
+            ? "En Kuru. Sin cuenta Perpl ni AUSD"
+            : "Kuru order book. No Perpl account or AUSD needed",
+          warn: es
+            ? "Dinero real — esto no es práctica"
+            : "Real money — this is not practice",
+        },
+      ],
+    },
+    {
+      label: es ? "Conseguir AUSD" : "Get AUSD",
+      items: [
+        {
+          href: "/cota/swap",
+          title: es ? "Cambiar MON cazado → AUSD" : "Swap hunted MON → AUSD",
+        },
+        {
+          href: "/cota/swap/usdc",
+          title: es ? "Cambiar USDC → AUSD" : "Swap USDC → AUSD",
+        },
+        {
+          href: "/cota/bridge",
+          title: es
+            ? "Traer AUSD de otra red"
+            : "Bring AUSD from another chain",
+        },
+        {
+          href: "/cota/onramp",
+          title: es ? "Fondear desde cualquier red" : "Fund from any chain",
+        },
+      ],
+    },
+    {
+      label: es ? "Tus resultados" : "Your results",
+      items: [
+        {
+          href: "/cota/history",
+          title: es ? "Ver mis resultados" : "See my results",
+        },
+        {
+          href: "/cota/leaderboard",
+          title: es ? "MON movido esta semana" : "MON moved this week",
+        },
+      ],
+    },
+  ];
+  // Perpl is shutting down: deposits there are closed and the trade screen
+  // only closes positions. Kept reachable, but last and dimmed.
+  if (PERPL_CLOSED_TO_NEW_ORDERS) {
+    groups.push({
+      label: es ? "Perpl (cerrando)" : "Perpl (closing)",
+      items: [
+        {
+          href: "/cota/trade",
+          title: es ? "Operar bajo tu correa" : "Trade under your leash",
+          sub: es
+            ? "Solo para cerrar posiciones abiertas"
+            : "Only to close open positions",
+          muted: true,
+        },
+        {
+          href: "/cota/risk",
+          title: es ? "Ver mi riesgo y exposición" : "See my risk and exposure",
+          muted: true,
+        },
+        {
+          href: "/cota/deposit",
+          title: es
+            ? "Fondear cuenta Perpl (depositar AUSD)"
+            : "Fund Perpl account (deposit AUSD)",
+          sub: es ? "Cerrado a depósitos nuevos" : "Closed to new deposits",
+          muted: true,
+        },
+      ],
+    });
+  } else {
+    groups[1].items.push({
+      href: "/cota/deposit",
+      title: es
+        ? "Fondear cuenta Perpl (depositar AUSD)"
+        : "Fund Perpl account (deposit AUSD)",
+    });
+    groups.push({
+      label: es ? "Operar en Perpl" : "Trade on Perpl",
+      items: [
+        {
+          href: "/cota/trade",
+          title: es ? "Operar bajo tu correa" : "Trade under your leash",
+        },
+        {
+          href: "/cota/risk",
+          title: es ? "Ver mi riesgo y exposición" : "See my risk and exposure",
+        },
+      ],
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      {groups.map((g) => (
+        <section key={g.label}>
+          <h3 className="text-ink-faint mb-1.5 px-1 font-mono text-[10px] tracking-[0.16em] uppercase">
+            {g.label}
+          </h3>
+          <ul className="border-hull-line divide-hull-line divide-y overflow-hidden rounded-2xl border">
+            {g.items.map((it) => (
+              <li key={it.href}>
+                <a
+                  href={it.href}
+                  className="hover:bg-hull-2/40 active:bg-hull-2/60 flex min-h-12 items-center justify-between gap-3 px-4 py-2.5"
+                >
+                  <span className="min-w-0">
+                    <span
+                      className={`block text-sm font-medium ${it.muted ? "text-ink-dim" : "text-ink"}`}
+                    >
+                      {it.title}
+                    </span>
+                    {it.sub ? (
+                      <span className="text-ink-faint mt-0.5 block text-xs leading-snug">
+                        {it.sub}
+                      </span>
+                    ) : null}
+                    {it.warn ? (
+                      <span className="mt-0.5 block text-xs font-semibold text-amber-400">
+                        {it.warn}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span
+                    className="text-ink-faint shrink-0 text-base"
+                    aria-hidden
+                  >
+                    →
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export default function CotaPage() {
   const auth = useAuthSlot();
   const t = useTranslations("cota");
@@ -363,169 +543,18 @@ export default function CotaPage() {
       )}
 
       {/* Every destination, behind one disclosure.
-          These eleven links are each a real step and they were each a button
-          on the front of this page, which asked a hunter who had just walked
-          to a cache to work out which four applied to them. The panel above
-          answers that for them; this is where it stays reachable for anyone
-          who wants a particular step on purpose. */}
+          These links are each a real step and they were each a button on the
+          front of this page. They are grouped by what they are for, and the
+          ones that lead to Perpl — which is closing — sit last, marked. */}
       <Disclosure
         title={lang === "es" ? "Todos los pasos" : "All the steps"}
         sub={
           lang === "es"
-            ? "Cambiar, puentear, depositar, operar, riesgo, resultados"
-            : "Swap, bridge, deposit, trade, risk, results"
+            ? "Tableros, spot, AUSD y resultados"
+            : "Boards, spot, AUSD and results"
         }
       >
-        {/* The path to AUSD; two ways, by where your money already is. */}
-        <div className="grid gap-2">
-          <a
-            href="/cota/swap"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "Cambiar MON cazado → AUSD →"
-              : "Swap hunted MON → AUSD →"}
-          </a>
-          <a
-            href="/cota/bridge"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "Traer AUSD de otra red (puente) →"
-              : "Bring AUSD from another chain →"}
-          </a>
-          {/* The door for money that is on neither Monad nor a chain we bridge
-              AUSD from. One address, any chain, no wallet to connect — it lands
-              USDC, so it feeds /cota/swap rather than replacing it. */}
-          {/* The other half of the on-ramp. A hunter who funded through Aurora
-              holds USDC, not MON, so the MON swap above is the wrong door for
-              them — it answers "you have no MON". */}
-          <a
-            href="/cota/swap/usdc"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es" ? "Cambiar USDC → AUSD →" : "Swap USDC → AUSD →"}
-          </a>
-          <a
-            href="/cota/onramp"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "Fondear desde cualquier red →"
-              : "Fund from any chain →"}
-          </a>
-          {/* Once you hold AUSD, this opens the Perpl account. It must run
-                before enrolling a key — enrollment 404s without an account. */}
-          <a
-            href="/cota/deposit"
-            className="bg-phosphor/10 border-phosphor/40 text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "Fondear cuenta Perpl (depositar AUSD) →"
-              : "Fund Perpl account (deposit AUSD) →"}
-          </a>
-          <a
-            href="/cota/trade"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "Operar bajo tu correa →"
-              : "Trade under your leash →"}
-          </a>
-          {/* Exposure. Only meaningful once there is a Perpl position, so it
-                lives inside the live block — but it had no link at all until
-                now, which made a whole screen unreachable. */}
-          <a
-            href="/cota/risk"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "Ver mi riesgo y exposición →"
-              : "See my risk and exposure →"}
-          </a>
-          {/* Results. Deliberately NOT inside anything conditional on a live
-              leash: the hunter asking what they made is usually the one whose
-              position is closed and whose leash has expired, which is the exact
-              state that makes the risk screen say nothing. */}
-          <a
-            href="/cota/history"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es" ? "Ver mis resultados →" : "See my results →"}
-          </a>
-          {/* MON moved. Outside any leash condition for the same reason results
-              are: it counts spot trades too, which need no leash, no Perpl
-              account and no AUSD — so gating it behind the live block would hide
-              it from the hunters most likely to be on it. */}
-          <a
-            href="/cota/leaderboard"
-            className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-          >
-            {lang === "es"
-              ? "MON movido esta semana →"
-              : "MON moved this week →"}
-          </a>
-        </div>
-
-        {/* Chip Board: the free play-chip game. Outside every leash or live-money
-            condition — it needs no AUSD, no Perpl account and no wallet action,
-            so anyone who opens Cota can play it. */}
-        <a
-          href="/cota/chips"
-          className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-        >
-          {lang === "es"
-            ? "Chip Board: juega con fichas, gratis →"
-            : "Chip Board: play with chips, free →"}
-        </a>
-
-        {/* Hourly board: one pick is one real BTC trade on Hyperliquid. The
-            screen itself says who may open trades (allowlist and country); the
-            server refuses everyone else. */}
-        <a
-          href="/cota/hourly"
-          className="border-hull-line text-ink flex min-h-12 w-full items-center justify-center rounded-2xl border px-5 text-sm font-medium"
-        >
-          {lang === "es"
-            ? "Tablero por hora: operaciones reales de BTC →"
-            : "Hourly board: real BTC trades →"}
-        </a>
-
-        {/* Spot sits apart from the Perpl ladder, deliberately.
-            Everything above is the Perpl ladder: get AUSD, fund an account,
-            enrol a key, trade under a leash. Spot needs none of it — no AUSD, no
-            Perpl account, no leash, just the wallet the passkey already derived.
-            Putting it inside the live block would have hidden it behind a toggle
-            that defaults to "practice", from exactly the hunter it is for: one
-            who wants out of MON, or into it, without any of the machinery. It
-            was unreachable from here until now for that reason. */}
-        <a
-          href="/cota/spot"
-          className="border-hull-line text-ink flex min-h-14 w-full flex-col items-center justify-center rounded-2xl border px-5 py-2 text-sm font-medium"
-        >
-          <span>
-            {lang === "es"
-              ? "Spot: MON ↔ USDC en el libro de Kuru →"
-              : "Spot: MON ↔ USDC on Kuru's order book →"}
-          </span>
-          <span className="text-ink-faint text-xs font-normal">
-            {lang === "es"
-              ? "Sin cuenta Perpl, sin AUSD — solo tu wallet"
-              : "No Perpl account, no AUSD — just your wallet"}
-          </span>
-          {/* Says REAL, and says it here rather than on the spot page itself.
-              Added when a practice mode existed and this card could render
-              directly beneath a "Practice with fake money" notice. That mode is
-              gone, but the warning stays: the sublabel above sells the card on
-              needing no account and no AUSD, which reads as low stakes, and this
-              is the one control on the page that spends actual MON on a live
-              order book. */}
-          <span className="mt-1 text-xs font-semibold text-amber-400">
-            {lang === "es"
-              ? "Dinero real — esto no es práctica"
-              : "Real money — this is not practice"}
-          </span>
-        </a>
+        <CotaSteps lang={lang === "es" ? "es" : "en"} />
       </Disclosure>
 
       {auth.status !== "signed-in" ? (
