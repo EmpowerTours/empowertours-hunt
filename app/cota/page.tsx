@@ -1,13 +1,8 @@
 "use client";
 
-import {
-  RealMoneyClosedNotice,
-  useRealMoneyAccess,
-} from "@/components/cota/RealMoneyAccess";
+import { useRealMoneyAccess } from "@/components/cota/RealMoneyAccess";
 
 import Link from "next/link";
-import { PerplSunsetNotice } from "@/components/cota/PerplSunsetNotice";
-import { PERPL_CLOSED_TO_NEW_ORDERS } from "@/lib/cota/sunset";
 import { trackActivation, trackCoreAction } from "@/components/analytics/track";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -21,7 +16,6 @@ import {
   Pill,
 } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/auth/SignInPrompt";
-import { OneClickPanel } from "@/components/cota/OneClickPanel";
 import { LeashHistory } from "@/components/cota/LeashHistory";
 import { readback } from "@/lib/cota/readback";
 import { leverageX100, LossyScaleError, usdE6 } from "@/lib/cota/scale";
@@ -473,19 +467,6 @@ export default function CotaPage() {
           <LanguageSwitch />
         </div>
       </header>
-
-      {/* The banner that used to sit here said "trade real AUSD under your
-          signed leash, needs a funded Perpl account". The panel below now says
-          both, with the hunter's actual numbers instead of a general warning —
-          and a general warning above a specific one is read as neither. */}
-      {/* The one control. Everything else on this page is now behind it. */}
-      {PERPL_CLOSED_TO_NEW_ORDERS ? (
-        <PerplSunsetNotice lang={lang} />
-      ) : realMoney === "closed" ? (
-        <RealMoneyClosedNotice />
-      ) : realMoney === "loading" ? null : (
-        <OneClickPanel lang={lang} />
-      )}
 
       {/* Every destination, behind one disclosure.
           These links are each a real step and they were each a button on the
