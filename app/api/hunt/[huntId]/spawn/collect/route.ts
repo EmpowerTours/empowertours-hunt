@@ -22,6 +22,11 @@ import {
   sumAutoApprovedLast24hWei,
 } from "@/lib/hunt/approval";
 import { withTransactionRetry, SerializationExhausted } from "@/lib/db/retry";
+import {
+  MAX_REFERRAL_BOOST_MON,
+  ONE_MON_WEI,
+  qualifyReferralOnVerifiedAction,
+} from "@/lib/referral/referral";
 
 // Collect a spawn. This is where a debt is decided, and it is the ONLY player-
 // reachable path that ends in native MON leaving the treasury.
@@ -368,7 +373,21 @@ export async function POST(
                         AND s."huntId" = ${huntId}
                         AND s."collectedAt" > ${now}::timestamptz - make_interval(hours => 24)
                    ), 0)
-                   <= (SELECT "spawnDailyCapWeiPerPlayer" FROM "Hunt" WHERE "id" = ${huntId})`;
+                   <= (SELECT "spawnDailyCapWeiPerPlayer" FROM "Hunt" WHERE "id" = ${huntId})
+                      -- Referral boost: +1 MON per qualified referral whose 24h
+                      -- window is still open, at most MAX_REFERRAL_BOOST_MON.
+                      -- Only this per-player ceiling moves; the > 0 guard
+                      -- above, the hunt budget below and the auto-approval
+                      -- caps are unchanged and still bound every payout.
+                      + LEAST(${MAX_REFERRAL_BOOST_MON}::int, (
+                          SELECT COUNT(*)
+                            FROM "Referral" r
+                           WHERE r."referrerId" = ${player.id}
+                             AND r."qualifiedAt" IS NOT NULL
+                             -- Stored timestamps are UTC without a zone; compare in UTC, not the
+                             -- database session's zone.
+                             AND r."boostExpiresAt" > (${now}::timestamptz AT TIME ZONE 'UTC')
+                        ))::numeric * ${ONE_MON_WEI}::numeric`;
               if (capped === 0) {
                 throw new CollectRejected("player_daily_cap_reached");
               }
@@ -459,6 +478,10 @@ export async function POST(
                   approvedAt: decision.autoApprove ? now : null,
                 },
               });
+
+              // Referral: see the claim route. Before this collect's own
+              // accepted audit row is written.
+              await qualifyReferralOnVerifiedAction(tx, player.id, now);
 
               await tx.claimAttempt.create({
                 data: {

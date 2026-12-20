@@ -5,6 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { ProgressPanel } from "./ProgressPanel";
 import { CotaEntry } from "./CotaEntry";
 import { Collectibles } from "./Collectibles";
+import { ReferralPanel } from "./ReferralPanel";
 import { isCotaHost } from "@/lib/host";
 
 export const metadata: Metadata = { title: "Progress" };
@@ -31,6 +32,7 @@ export default async function WalletPage() {
       <CotaEntry />
       <ProgressPanel />
       <Collectibles />
+      <ReferralPanel />
     </main>
   );
 }

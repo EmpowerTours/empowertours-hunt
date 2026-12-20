@@ -4,6 +4,7 @@ import { getLocale } from "next-intl/server";
 import "./globals.css";
 import { HuntAuthProvider } from "@/lib/auth/HuntAuthProvider";
 import { PostHogAnalytics } from "@/components/analytics/PostHogAnalytics";
+import { ReferralCapture } from "@/components/referral/ReferralCapture";
 
 export const metadata: Metadata = {
   title: {
@@ -13,6 +14,32 @@ export const metadata: Metadata = {
   description:
     "A GPS game. Walk your city, find rewards, get paid in real MON. No app to install, no seed phrase.",
   applicationName: "Hunt",
+  // Link previews on X and elsewhere. Absolute URLs are required in cards, so
+  // metadataBase anchors /og.png to the public game host.
+  metadataBase: new URL("https://hunt.empowertours.xyz"),
+  openGraph: {
+    type: "website",
+    siteName: "EmpowerTours Hunt",
+    title: "EmpowerTours Hunt",
+    description:
+      "A GPS game. Walk your city, find rewards, get paid in real MON. No app to install, no seed phrase.",
+    url: "/",
+    images: [
+      {
+        url: "/og.png",
+        width: 1200,
+        height: 630,
+        alt: "EmpowerTours Hunt",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "EmpowerTours Hunt",
+    description:
+      "A GPS game. Walk your city, find rewards, get paid in real MON. No app to install, no seed phrase.",
+    images: ["/og.png"],
+  },
   appleWebApp: {
     capable: true,
     title: "Hunt",
@@ -65,6 +92,7 @@ export default async function RootLayout({
                 provider so it can see sign-in, which is one of the six events
                 — it reads auth.status only, never the wallet. */}
             <PostHogAnalytics />
+            <ReferralCapture />
             {children}
           </HuntAuthProvider>
         </NextIntlClientProvider>

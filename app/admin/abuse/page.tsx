@@ -16,6 +16,7 @@
 // screen.
 
 import { AdminRole } from "@prisma/client";
+import { prisma } from "@/lib/db/prisma";
 import { requireAdminPage, roleAtLeast } from "@/lib/admin/auth";
 import { hintProbePatterns, listFlaggedAttempts } from "@/lib/admin/queries";
 import { pageHref, parsePage, first } from "@/lib/admin/pagination";
@@ -49,6 +50,22 @@ export default async function AbusePage({
     listFlaggedAttempts({ page, huntId }),
     hintProbePatterns({ windowDays: 7, minProbes: 20, limit: 25 }),
   ]);
+  // Referrals, read-only. Blocked rows are the signal: several "same_ip"
+  // blocks for one referrer is someone inviting their own second account.
+  const now = new Date();
+  const [referralTotal, referralQualified, referralActive, referralBlocked] =
+    await Promise.all([
+      prisma.referral.count(),
+      prisma.referral.count({ where: { qualifiedAt: { not: null } } }),
+      prisma.referral.count({
+        where: { qualifiedAt: { not: null }, boostExpiresAt: { gt: now } },
+      }),
+      prisma.referral.groupBy({
+        by: ["blockedReason"],
+        where: { blockedReason: { not: null } },
+        _count: { _all: true },
+      }),
+    ]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -282,6 +299,25 @@ export default async function AbusePage({
           trilaterator samples widely and never converges, because they are
           measuring the oracle rather than looking for the cache.
         </Explain>
+      </Panel>
+
+      <Panel
+        title="Referrals"
+        subtitle="Invite links. A referral qualifies on the referred player's first verified find or collect, unless it is a self-referral, both signed up from the same network, or the referrer is suspended."
+      >
+        <p>
+          {referralTotal} recorded, {referralQualified} qualified,{" "}
+          {referralActive} boosting right now.
+        </p>
+        {referralBlocked.length > 0 && (
+          <ul>
+            {referralBlocked.map((b) => (
+              <li key={b.blockedReason}>
+                Blocked ({b.blockedReason}): {b._count._all}
+              </li>
+            ))}
+          </ul>
+        )}
       </Panel>
     </div>
   );
