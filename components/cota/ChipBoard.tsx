@@ -715,9 +715,15 @@ export function ChipBoard() {
       const futPx = W - axisW - colW / 2 - nowX;
       const horizon = s.openMs + s.holdMs;
       const X = (tt: number) => nowX + ((tt - now) / horizon) * futPx;
-      const rowH = (H - 76) / 11; // 10 bands + two half-height tails
+      // The open round's title gets its own strip across the top of the
+      // canvas. Rounds are centred on their own price, so when BTC trends up
+      // a locked column (and its label) can rise into that strip; the plot
+      // is moved down just enough to keep every column label below it.
+      const headerBand = 24;
+      let rowH = (H - 76 - headerBand) / 11; // 10 bands + two half-height tails
       vC = lerp(vC || center, center, 0.08);
-      const Y = (p: number) => H / 2 + 8 - ((p - vC) / band) * rowH;
+      let yShift = 0;
+      const Y = (p: number) => H / 2 + 8 + headerBand / 2 + yShift - ((p - vC) / band) * rowH;
 
       g.fillStyle = "#100926";
       g.fillRect(0, 0, W, H);
@@ -727,27 +733,6 @@ export function ChipBoard() {
       // of the price scale.
       const boardRight = W - axisW;
       const boardLeft = boardRight - colW;
-
-      // price grid
-      g.font = `500 11px ${FN}`;
-      g.textAlign = "right";
-      if (last !== null || ref)
-        for (let k = -8; k <= 8; k++) {
-          const p = center + k * band;
-          const y = Y(p);
-          if (y < 0 || y > H) continue;
-          g.strokeStyle = "rgba(255,255,255,0.04)";
-          g.beginPath();
-          g.moveTo(0, y);
-          g.lineTo(W, y);
-          g.stroke();
-          // The board hides the labels behind it and shows its own band
-          // prices, so a label there would only read as a duplicate.
-          if (o && y > Y(o.edges[10]) - rowH && y < Y(o.edges[0]) + rowH)
-            continue;
-          g.fillStyle = "rgba(179,167,201,0.6)";
-          g.fillText(p.toLocaleString("en-US"), W - 6, y - 3);
-        }
 
       // Locked rounds stand at their closing time, but only in the lane
       // between NOW and the open board, so they never slide under it.
@@ -793,6 +778,58 @@ export function ChipBoard() {
           if (xs[k] - xs[k - 1] < gap - 0.5)
             lift.set(past[k].id, lift.get(past[k - 1].id) ? 0 : 1);
       }
+
+      {
+        // Vertical extent of every column, with no shift, including the
+        // label above it and the countdown under it.
+        const y0 = (p: number) => Y(p) - yShift;
+        let top = Infinity;
+        let bottom = -Infinity;
+        for (const r of past) {
+          top = Math.min(top, y0(r.edges[10]) - 20 - (lift.get(r.id) ? 11 : 0));
+          bottom = Math.max(bottom, y0(r.edges[0]) + 18);
+        }
+        if (o) {
+          top = Math.min(top, y0(o.edges[10]) - rowH / 2 - 4);
+          bottom = Math.max(bottom, y0(o.edges[0]) + rowH / 2 + 4);
+        }
+        const availTop = headerBand;
+        const availBottom = H - 2;
+        if (top < Infinity && bottom - top > availBottom - availTop) {
+          // Taller than the space under the title strip: squeeze the price
+          // scale so every column and label fits below the title.
+          const mid = H / 2 + 8 + headerBand / 2;
+          const scale = (availBottom - availTop) / (bottom - top);
+          rowH *= scale;
+          const nt = mid + (top - mid) * scale;
+          yShift = availTop - nt;
+        } else if (top < availTop) {
+          yShift = availTop - top;
+          if (bottom + yShift > availBottom) yShift = availBottom - bottom;
+        }
+      }
+
+      // price grid
+      g.font = `500 11px ${FN}`;
+      g.textAlign = "right";
+      if (last !== null || ref)
+        for (let k = -8; k <= 8; k++) {
+          const p = center + k * band;
+          const y = Y(p);
+          if (y < 0 || y > H) continue;
+          g.strokeStyle = "rgba(255,255,255,0.04)";
+          g.beginPath();
+          g.moveTo(0, y);
+          g.lineTo(W, y);
+          g.stroke();
+          // The board hides the labels behind it and shows its own band
+          // prices, so a label there would only read as a duplicate.
+          if (o && y > Y(o.edges[10]) - rowH && y < Y(o.edges[0]) + rowH)
+            continue;
+          if (y < headerBand + 4) continue;
+          g.fillStyle = "rgba(179,167,201,0.6)";
+          g.fillText(p.toLocaleString("en-US"), W - 6, y - 3);
+        }
 
       // locked / settled / void rounds: thin columns at their closing times
       for (const r of s.rounds) {
@@ -904,7 +941,14 @@ export function ChipBoard() {
       g.textAlign = "center";
       g.fillStyle = "rgba(246,239,228,0.6)";
       g.font = `500 11px ${FN}`;
-      g.fillText(tRef.current.now, nowX, H - 6);
+      // Left of the NOW line on phones, where locked-round countdowns sit
+      // just right of it and would otherwise run into it.
+      if (narrow) {
+        g.textAlign = "right";
+        g.fillText(tRef.current.now, nowX - 5, H - 6);
+      } else {
+        g.fillText(tRef.current.now, nowX, H - 6);
+      }
 
       // the open round: the board you stack on
       if (!o) {
@@ -915,7 +959,6 @@ export function ChipBoard() {
         g.fillText(tRef.current.waiting, nowX + (W - nowX) / 2, H / 2);
       } else {
         const bx = boardLeft;
-        const cx = bx + colW / 2;
         const top = Y(o.edges[10]) - rowH / 2;
         const bot = Y(o.edges[0]) + rowH / 2;
         g.fillStyle = "rgba(26,16,56,0.94)";
@@ -991,7 +1034,7 @@ export function ChipBoard() {
         g.fillText(
           `${tRef.current.round} ${short(o.id)} · ${tRef.current.locksIn(secs.toFixed(1))}`,
           Math.min(boardRight, W - 4),
-          top - 12,
+          16,
         );
       }
 
