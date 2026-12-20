@@ -115,10 +115,8 @@ const T = {
       `Puntos de juego: sin valor, no se retiran. Cada ronda: 20 s para poner fichas y cierre 60 s después. Precio de cierre: ${rule ?? "índice"}. El servidor califica; los puntos en la columna son una vista previa.`,
     round: "RONDA",
     locksIn: (s: string) => `se cierra en ${s}s`,
-    caption: (hold: number) =>
-      `cierra ${hold}s después de cerrarse · pts si cae aquí →`,
-    caption2: (band: number, sigma: number) =>
-      `banda $${band} · σ ${sigma.toFixed(1)} · puntos en vista previa`,
+    caption: (hold: number, band: number) =>
+      `Cierra ${hold}s después del cierre a fichas · bandas de $${band} · puntos de vista previa`,
     now: "AHORA",
     waiting: "Esperando la siguiente ronda…",
     closedAt: (n: string, p: string) => `Ronda ${n} cerró en ${p}`,
@@ -222,10 +220,8 @@ const T = {
       `Play points: no value, can't be withdrawn. Each round: 20 s to place, closes 60 s later. Closing price: ${rule ?? "index"}. The server scores; the points on the board are a preview.`,
     round: "ROUND",
     locksIn: (s: string) => `locks in ${s}s`,
-    caption: (hold: number) =>
-      `closes ${hold}s after it locks · pts if it lands here →`,
-    caption2: (band: number, sigma: number) =>
-      `band $${band} · σ ${sigma.toFixed(1)} · points are a preview`,
+    caption: (hold: number, band: number) =>
+      `Closes ${hold}s after lock · $${band} bands · preview points`,
     now: "NOW",
     waiting: "Waiting for the next round…",
     closedAt: (n: string, p: string) => `Round ${n} closed at ${p}`,
@@ -328,6 +324,8 @@ function previewBase(s: GameState, o: RoundView, now: number): number[] {
 /** What the DOM around the canvas shows, copied out of the game ref. */
 interface Panel {
   hasOpen: boolean;
+  band: number | null;
+  holdS: number;
   placed: number;
   standing: GameState["standing"];
   history: HistoryEntry[];
@@ -339,6 +337,8 @@ interface Panel {
 }
 const EMPTY_PANEL: Panel = {
   hasOpen: false,
+  band: null,
+  holdS: 60,
   placed: 0,
   standing: null,
   history: [],
@@ -434,6 +434,8 @@ export function ChipBoard() {
     const o = openRound(s, now + (s.skew ?? 0));
     return {
       hasOpen: !!o,
+      band: o ? o.band : null,
+      holdS: Math.round(s.holdMs / 1000),
       placed: o ? sum(o.chips) : 0,
       standing: s.standing,
       history: s.history.slice(0, 12),
@@ -703,8 +705,14 @@ export function ChipBoard() {
       const center =
         ref?.centre ?? (last !== null ? Math.round(last / band) * band : 0);
       const nowX = W * (W < 600 ? 0.18 : 0.3);
-      const colW = clamp(W * (W < 600 ? 0.42 : 0.24), 150, 240);
-      const futPx = W - nowX - colW / 2 - 64;
+      const narrow = W < 600;
+      // Right gutter kept clear for the price scale, so the open round's
+      // board never covers it and no price is printed twice.
+      const axisW = 58;
+      const colW = narrow
+        ? clamp(W * 0.4, 140, 170)
+        : clamp(W * 0.24, 150, 240);
+      const futPx = W - axisW - colW / 2 - nowX;
       const horizon = s.openMs + s.holdMs;
       const X = (tt: number) => nowX + ((tt - now) / horizon) * futPx;
       const rowH = (H - 76) / 11; // 10 bands + two half-height tails
@@ -714,6 +722,11 @@ export function ChipBoard() {
       g.fillStyle = "#100926";
       g.fillRect(0, 0, W, H);
       if (!W || !H) return;
+
+      // Where the open round's board stands: pinned to the right, just left
+      // of the price scale.
+      const boardRight = W - axisW;
+      const boardLeft = boardRight - colW;
 
       // price grid
       g.font = `500 11px ${FN}`;
@@ -728,14 +741,63 @@ export function ChipBoard() {
           g.moveTo(0, y);
           g.lineTo(W, y);
           g.stroke();
+          // The board hides the labels behind it and shows its own band
+          // prices, so a label there would only read as a duplicate.
+          if (o && y > Y(o.edges[10]) - rowH && y < Y(o.edges[0]) + rowH)
+            continue;
           g.fillStyle = "rgba(179,167,201,0.6)";
           g.fillText(p.toLocaleString("en-US"), W - 6, y - 3);
         }
 
+      // Locked rounds stand at their closing time, but only in the lane
+      // between NOW and the open board, so they never slide under it.
+      const laneL = nowX + 16;
+      const laneR = (o ? boardLeft : W - axisW) - 16;
+      const openClose = o?.close ?? now + s.holdMs;
+      const XL = (tt: number) => {
+        const x = X(tt);
+        if (laneR <= laneL || openClose <= now) return x;
+        const f = clamp((tt - now) / (openClose - now), 0, 1);
+        return Math.min(x, laneL + f * (laneR - laneL));
+      };
+      // Each column's round label ("R617") is wider than the column, so on a
+      // narrow lane neighbouring labels would run together. Space the
+      // columns at least one label apart, keeping their time order, and lift
+      // a label one line when even that is not possible.
+      const isPast = (r: RoundView) =>
+        !(r === o || (r.status === "open" && now < r.lock));
+      const past = s.rounds
+        .filter((r) => isPast(r) && XL(r.close) >= -20 && XL(r.close) <= W)
+        .sort((a, b) => a.close - b.close);
+      const colX = new Map<number, number>();
+      const lift = new Map<number, number>();
+      {
+        const gap = 36;
+        const lo = nowX + 12;
+        const hi = (o ? boardLeft : W - axisW) - 12;
+        const xs = past.map((r) => XL(r.close));
+        for (let k = 1; k < xs.length; k++)
+          xs[k] = Math.max(xs[k], xs[k - 1] + gap);
+        if (xs.length && xs[xs.length - 1] > hi) {
+          xs[xs.length - 1] = hi;
+          for (let k = xs.length - 2; k >= 0; k--)
+            xs[k] = Math.min(xs[k], xs[k + 1] - gap);
+        }
+        if (xs.length && xs[0] < lo) {
+          xs[0] = lo;
+          for (let k = 1; k < xs.length; k++)
+            xs[k] = Math.max(xs[k], xs[k - 1] + gap);
+        }
+        past.forEach((r, k) => colX.set(r.id, xs[k]));
+        for (let k = 1; k < xs.length; k++)
+          if (xs[k] - xs[k - 1] < gap - 0.5)
+            lift.set(past[k].id, lift.get(past[k - 1].id) ? 0 : 1);
+      }
+
       // locked / settled / void rounds: thin columns at their closing times
       for (const r of s.rounds) {
-        if (r === o || (r.status === "open" && now < r.lock)) continue;
-        const x = X(r.close);
+        if (!isPast(r)) continue;
+        const x = colX.get(r.id) ?? XL(r.close);
         if (x < -20 || x > W) continue;
         const w = 18;
         const fl =
@@ -783,7 +845,7 @@ export function ChipBoard() {
                 : "–"
               : `R${short(r.id)}`,
           x,
-          Y(r.edges[10]) - 6,
+          Y(r.edges[10]) - 6 - (lift.get(r.id) ?? 0) * 11,
         );
         if (r.status === "locked") {
           g.fillStyle = "rgba(179,167,201,0.7)";
@@ -852,8 +914,8 @@ export function ChipBoard() {
         g.font = `700 13px ${FN}`;
         g.fillText(tRef.current.waiting, nowX + (W - nowX) / 2, H / 2);
       } else {
-        const cx = X(o.close);
-        const bx = cx - colW / 2;
+        const bx = boardLeft;
+        const cx = bx + colW / 2;
         const top = Y(o.edges[10]) - rowH / 2;
         const bot = Y(o.edges[0]) + rowH / 2;
         g.fillStyle = "rgba(26,16,56,0.94)";
@@ -867,6 +929,11 @@ export function ChipBoard() {
         const base = previewBase(s, o, now);
         const rows: Array<{ i: number; y0: number; y1: number }> = [];
         const lastBand = last !== null ? bandOf(o.edges, last) : -1;
+        g.font = `500 10px ${FN}`;
+        const labelW = Math.max(
+          ...o.edges.map((e) => g.measureText(e.toLocaleString("en-US")).width),
+          g.measureText(`≥ ${o.edges[10].toLocaleString("en-US")}`).width,
+        );
         for (let i = NB - 1; i >= 0; i--) {
           const yTop = i === 11 ? top : Y(o.edges[i]);
           const yBot = i === 0 ? bot : Y(o.edges[i - 1]);
@@ -893,13 +960,13 @@ export function ChipBoard() {
               : i === 11
                 ? `≥ ${o.edges[10].toLocaleString("en-US")}`
                 : o.edges[i - 1].toLocaleString("en-US");
-          if (colW > 170) g.fillText(label, bx + 8, mid + 4);
+          g.fillText(label, bx + 8, mid + 4);
           if (o.chips[i] > 0)
             drawStack(
-              bx + (colW > 170 ? 76 : 6),
+              bx + labelW + 14,
               mid + 3,
               o.chips[i],
-              colW - (colW > 170 ? 130 : 60),
+              colW - labelW - 76,
             );
           g.textAlign = "right";
           g.font = `700 11px ${FN}`;
@@ -916,28 +983,16 @@ export function ChipBoard() {
         hit.current = { bx, colW, rows };
         // header over the board
         const secs = Math.max(0, (o.lock - now) / 1000);
-        g.textAlign = "center";
+        // Right-aligned to the board so the title never runs into the
+        // price scale on the right.
+        g.textAlign = "right";
         g.fillStyle = secs < 4 ? "#e4007c" : "#ff9f1c";
         g.font = `800 13px ${FN}`;
         g.fillText(
           `${tRef.current.round} ${short(o.id)} · ${tRef.current.locksIn(secs.toFixed(1))}`,
-          cx,
+          Math.min(boardRight, W - 4),
           top - 12,
         );
-        g.fillStyle = "rgba(179,167,201,0.85)";
-        g.font = `500 10px ${FN}`;
-        const capLines = [
-          tRef.current.caption(Math.round(s.holdMs / 1000)),
-          tRef.current.caption2(o.band, o.sigma),
-        ];
-        capLines.forEach((line, k) => {
-          const half = g.measureText(line).width / 2;
-          g.fillText(
-            line,
-            clamp(cx, half + 4, W - half - 4),
-            bot + 18 + k * 13,
-          );
-        });
       }
 
       // toast
@@ -1068,20 +1123,32 @@ export function ChipBoard() {
         />
       </div>
 
+      <p className={css.caption}>
+        {panel.band !== null ? t.caption(panel.holdS, panel.band) : "\u00a0"}
+      </p>
+
       <div className={css.ctl}>
         <span className={css.lbl}>{t.tapAdds}</span>
-        <div className={css.seg}>
-          {[5, 10, 25, -10].map((n) => (
+        <div className={css.seg} role="group" aria-label={t.tapAdds}>
+          {[5, 10, 25].map((n) => (
             <button
               key={n}
               type="button"
               aria-pressed={size === n}
               onClick={() => setSize(n)}
             >
-              {n > 0 ? n : t.remove}
+              {n}
             </button>
           ))}
         </div>
+        <button
+          className={css.remove}
+          type="button"
+          aria-pressed={size === -10}
+          onClick={() => setSize(-10)}
+        >
+          − {t.remove}
+        </button>
         <button
           className={css.plain}
           type="button"
