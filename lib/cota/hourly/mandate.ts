@@ -138,6 +138,13 @@ export function shapeBody(
       leverage: b.leverage,
       close_at: b.close_at,
       hold: b.hold === true,
+      // Only a held trade carries a target, and only a real price.
+      ...(b.hold === true &&
+      typeof b.target_price === "number" &&
+      Number.isFinite(b.target_price) &&
+      b.target_price > 0
+        ? { target_price: b.target_price }
+        : {}),
     };
   }
   return b;

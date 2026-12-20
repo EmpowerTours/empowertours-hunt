@@ -8,6 +8,7 @@ import {
   breakEven,
   defaultChips,
   expectedClose,
+  holdTarget,
   lean,
   netIfClosesAt,
   placed,
@@ -121,5 +122,36 @@ describe("boardPoints", () => {
     expect(boardPoints(defaultChips(), 4)).toBeGreaterThan(
       boardPoints(defaultChips(), 1),
     );
+  });
+});
+
+describe("holdTarget", () => {
+  const edges = bandEdges(46481);
+  it("is the chip-weighted close when that is past break-even", () => {
+    const top = [0, 0, 0, 0, 0, 0, 100];
+    expect(holdTarget("long", edges, top, 46481)).toBe(expectedClose(edges, top));
+    expect(holdTarget("long", edges, top, 46481)!).toBeGreaterThan(
+      breakEven("long", 46481),
+    );
+    const bottom = [100, 0, 0, 0, 0, 0, 0];
+    expect(holdTarget("short", edges, bottom, 46481)).toBe(
+      expectedClose(edges, bottom),
+    );
+    expect(holdTarget("short", edges, bottom, 46481)!).toBeLessThan(
+      breakEven("short", 46481),
+    );
+  });
+  it("never sits short of break-even after fees", () => {
+    const middle = [0, 0, 0, 100, 0, 0, 0];
+    const e = expectedClose(edges, middle)!;
+    if (e < breakEven("long", 46481))
+      expect(holdTarget("long", edges, middle, 46481)).toBe(
+        breakEven("long", 46481),
+      );
+    if (e > breakEven("short", 46481))
+      expect(holdTarget("short", edges, middle, 46481)).toBe(
+        breakEven("short", 46481),
+      );
+    expect(holdTarget("long", edges, [0, 0, 0, 0, 0, 0, 0], 46481)).toBeNull();
   });
 });

@@ -48,6 +48,7 @@ import {
   breakEven,
   CHIPS,
   defaultChips,
+  holdTarget,
   lean,
   LEVERAGE,
   netIfClosesAt,
@@ -508,6 +509,7 @@ function Board({
         leverage: LEVERAGE,
         closeAtS: Math.floor(round.closesAt / 1000),
         hold,
+        targetPrice: hold ? holdTarget(side, edges, chips, btc) : null,
       });
       onPlaced({
         orderId: done.id,
@@ -520,6 +522,9 @@ function Board({
         closesAt: round.closesAt,
         hold,
         placedAt: now,
+        targetPrice:
+          (hold ? holdTarget(side, edges, chips, done.price) : null) ??
+          undefined,
       });
     } catch (err) {
       setError(explain(err));
@@ -693,6 +698,19 @@ function OpenTrade({
       : (btc - pick.entry) * pick.size * dir -
         pick.entry * pick.size * ROUND_TRIP_FEE_RATE;
   const even = breakEven(pick.side, pick.entry);
+  // What Mandate holds decides when it sells: its stored target, floored at
+  // break-even on the real fill. A trade Mandate has no target for (placed
+  // before targets existed) sells at break-even, as it always did.
+  const stored = status?.open_orders.find((o) => o.id === pick.orderId);
+  const sellsAt = !pick.hold
+    ? even
+    : stored
+      ? stored.target_price
+        ? pick.side === "long"
+          ? Math.max(stored.target_price, even)
+          : Math.min(stored.target_price, even)
+        : even
+      : (pick.targetPrice ?? even);
   const until = status ? new Date(status.mandate.not_after * 1000) : null;
   const untilLabel = until
     ? until.toLocaleDateString(lang === "es" ? "es-MX" : "en-GB", {
@@ -755,7 +773,7 @@ function OpenTrade({
         {pick.hold && (
           <Row
             k={pick.side === "long" ? t.sellsAbove : t.sellsBelow}
-            v={price(even)}
+            v={price(sellsAt)}
             tone="win"
           />
         )}
