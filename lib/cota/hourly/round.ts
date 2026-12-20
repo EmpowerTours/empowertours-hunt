@@ -105,6 +105,22 @@ export function netIfClosesAt(
   return n * move - n * ROUND_TRIP_FEE_RATE;
 }
 
+/**
+ * Where a held trade sells itself: the chip-weighted close, but never short of
+ * break-even after fees. Null when no chips are placed.
+ */
+export function holdTarget(
+  side: Side,
+  edges: number[],
+  chips: number[],
+  entry: number,
+): number | null {
+  const e = expectedClose(edges, chips);
+  if (e === null) return null;
+  const even = breakEven(side, entry);
+  return side === "long" ? Math.max(e, even) : Math.min(e, even);
+}
+
 /** The price past which the trade is in profit after fees. */
 export function breakEven(side: Side, entry: number): number {
   return entry * (1 + (side === "long" ? 1 : -1) * ROUND_TRIP_FEE_RATE);

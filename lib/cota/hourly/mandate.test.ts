@@ -144,6 +144,30 @@ describe("shapeBody", () => {
       hold: false,
     });
   });
+  it("passes a held trade's target price, and only a real one", () => {
+    const order = {
+      digest: D,
+      side: "long",
+      notional_usd: 20,
+      leverage: 2,
+      close_at: 5,
+      hold: true,
+    };
+    expect(
+      shapeBody("hl/order/payload", { ...order, target_price: 47100 }, ME),
+    ).toMatchObject({ hold: true, target_price: 47100 });
+    for (const bad of [0, -1, "47100", NaN, Infinity, null])
+      expect(
+        shapeBody("hl/order/payload", { ...order, target_price: bad }, ME),
+      ).not.toHaveProperty("target_price");
+    expect(
+      shapeBody(
+        "hl/order/payload",
+        { ...order, hold: false, target_price: 47100 },
+        ME,
+      ),
+    ).not.toHaveProperty("target_price");
+  });
   it("refuses a body that is not an object", () => {
     for (const bad of [null, [], "x", 3])
       expect(() => shapeBody("sign", bad, ME)).toThrow(BadRequest);

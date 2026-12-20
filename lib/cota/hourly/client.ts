@@ -62,6 +62,8 @@ export interface OpenOrder {
   is_buy: boolean;
   size: number;
   price: number;
+  /** The price a held trade waits for, when it was placed with one. */
+  target_price?: number;
 }
 
 export interface Status {
@@ -176,6 +178,8 @@ export function placeTrade(o: {
   leverage: number;
   closeAtS: number;
   hold: boolean;
+  /** Held trades only: the price it waits for before selling itself. */
+  targetPrice?: number | null;
 }): Promise<Placed> {
   return withPasskey(async (account) => {
     const p = await post<{ attempt: string; typed_data: Typed }>(
@@ -187,6 +191,7 @@ export function placeTrade(o: {
         leverage: o.leverage,
         close_at: o.closeAtS,
         hold: o.hold,
+        ...(o.hold && o.targetPrice ? { target_price: o.targetPrice } : {}),
       },
     );
     const done = await post<
@@ -252,6 +257,8 @@ export interface Pick {
   closesAt: number;
   hold: boolean;
   placedAt: number;
+  /** The held trade's target as sent, kept for when the status cannot be read. */
+  targetPrice?: number;
 }
 
 export interface Saved {
