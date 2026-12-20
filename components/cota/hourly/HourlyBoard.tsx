@@ -134,10 +134,21 @@ function Frame({
   back: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const lang: Lang = useLocale() === "es" ? "es" : "en";
   return (
     <div className={css.app}>
       <main className={css.screen}>
-        {back}
+        <div className={css.top}>
+          {back}
+          {/* Always here, so past trades are one tap away even with no trade open. */}
+          <a
+            href="/cota/history"
+            className={css.back}
+            data-testid="hourly-all-trades"
+          >
+            {TEXT[lang].allTrades}
+          </a>
+        </div>
         {children}
       </main>
     </div>

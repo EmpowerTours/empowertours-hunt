@@ -30,6 +30,12 @@
   flex-direction: column;
   gap: 12px;
 }
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
 .back {
   font: 500 12px var(--f-num);
   color: var(--muted);
