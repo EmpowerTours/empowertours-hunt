@@ -91,9 +91,12 @@ const usd = (a6: string) => {
 export function SpotResults({
   lang,
   wallet,
+  hideWhenEmpty = false,
 }: {
   lang: Lang;
   wallet: string | null;
+  /** Leave the section out entirely when there are no spot trades. */
+  hideWhenEmpty?: boolean;
 }) {
   const t = T[lang];
   const [data, setData] = useState<Payload | null>(null);
@@ -124,6 +127,7 @@ export function SpotResults({
   if (!data) return null;
 
   if (data.trades === 0) {
+    if (hideWhenEmpty) return null;
     return (
       <Panel className="space-y-1">
         <p className="text-ink text-sm font-semibold">{t.title}</p>

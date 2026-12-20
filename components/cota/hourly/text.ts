@@ -110,6 +110,7 @@ export const TEXT = {
     waits: "waits for this trade",
     lostToday: "Lost today",
     seeOnHl: "See this account on Hyperliquid",
+    allTrades: "All trades →",
     holdNote: (d: string) =>
       `We sell when the price reaches your target, in profit after fees. You can change your mind and sell at any time. After ${d} we can no longer sell it for you.`,
     sellNow: (v: string) => `Sell now and take ${v}`,
@@ -238,6 +239,7 @@ export const TEXT = {
     waits: "espera a esta operación",
     lostToday: "Perdido hoy",
     seeOnHl: "Ver esta cuenta en Hyperliquid",
+    allTrades: "Ver operaciones →",
     holdNote: (d: string) =>
       `Vendemos cuando el precio llegue a tu objetivo, con ganancia después de comisiones. Puedes cambiar de idea y vender cuando quieras. Después del ${d} ya no podemos venderla por ti.`,
     sellNow: (v: string) => `Vender ahora y tomar ${v}`,

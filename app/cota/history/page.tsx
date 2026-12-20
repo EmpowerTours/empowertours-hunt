@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
+import { HyperliquidTrades } from "@/components/cota/HyperliquidTrades";
 import { SpotResults } from "@/components/cota/SpotResults";
 import { Note, Panel, Pill, Stat } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/auth/SignInPrompt";
@@ -260,6 +261,11 @@ export default function HistoryPage() {
         <LanguageSwitch className="shrink-0" />
       </header>
 
+      {/* Hyperliquid trades come FIRST: that is where Cota trades now, and it
+          is what a hunter opening this screen is looking for. The older spot
+          and perp ledgers stay below, and only when they hold something. */}
+      {auth.status === "signed-in" && <HyperliquidTrades lang={lang} />}
+
       {/* Spot sits ABOVE the perp results, not below, because a hunter who has
           only ever swapped has nothing underneath — and because the two answer
           the same question in different arithmetic. The perp fold nets signed
@@ -270,6 +276,7 @@ export default function HistoryPage() {
         <SpotResults
           lang={lang === "es" ? "es" : "en"}
           wallet={auth.walletAddress}
+          hideWhenEmpty
         />
       )}
 
@@ -277,18 +284,12 @@ export default function HistoryPage() {
         <Panel>
           <SignInPrompt label={tr.signIn} />
         </Panel>
-      ) : !loaded || !hist ? (
-        <Panel>
-          <p className="text-ink-dim text-sm">…</p>
-        </Panel>
-      ) : hist.fillCount === 0 ? (
-        <Panel>
-          <p className="text-sm">{tr.empty}</p>
-          <p className="text-ink-dim mt-2 text-sm leading-snug">
-            {tr.emptyNote}
-          </p>
-        </Panel>
-      ) : (
+      ) : !loaded ||
+        !hist ||
+        hist.fillCount ===
+          0 ? // Nothing in the old perp ledger: say nothing, the Hyperliquid
+      // section above already answers "no trades yet".
+      null : (
         <>
           <div className="grid grid-cols-2 gap-2">
             <Stat
