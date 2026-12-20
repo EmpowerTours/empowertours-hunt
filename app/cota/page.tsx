@@ -113,10 +113,9 @@ function Field({
 /**
  * The "All the steps" list on the Cota hub.
  *
- * One flat stack of twelve identical centred buttons became four labelled
- * groups of left-aligned rows, with one arrow per row on the right. What still
- * works today (the boards, spot, getting AUSD, results) comes first; the Perpl
- * screens sit last and dimmed, because Perpl is closing.
+ * One flat stack of twelve identical centred buttons became three labelled
+ * groups of left-aligned rows, with one arrow per row on the right.
+ * The Perpl screens are not listed.
  */
 function CotaSteps({ lang }: { lang: "es" | "en" }) {
   const es = lang === "es";
@@ -127,7 +126,6 @@ function CotaSteps({ lang }: { lang: "es" | "en" }) {
       title: string;
       sub?: string;
       warn?: string;
-      muted?: boolean;
     }[];
   }[] = [
     {
@@ -147,8 +145,8 @@ function CotaSteps({ lang }: { lang: "es" | "en" }) {
           href: "/cota/spot",
           title: "Spot: MON ↔ USDC",
           sub: es
-            ? "En Kuru. Sin cuenta Perpl ni AUSD"
-            : "Kuru order book. No Perpl account or AUSD needed",
+            ? "En Kuru, directo desde tu wallet"
+            : "On Kuru's order book, straight from your wallet",
           warn: es
             ? "Dinero real — esto no es práctica"
             : "Real money — this is not practice",
@@ -192,57 +190,6 @@ function CotaSteps({ lang }: { lang: "es" | "en" }) {
       ],
     },
   ];
-  // Perpl is shutting down: deposits there are closed and the trade screen
-  // only closes positions. Kept reachable, but last and dimmed.
-  if (PERPL_CLOSED_TO_NEW_ORDERS) {
-    groups.push({
-      label: es ? "Perpl (cerrando)" : "Perpl (closing)",
-      items: [
-        {
-          href: "/cota/trade",
-          title: es ? "Operar bajo tu correa" : "Trade under your leash",
-          sub: es
-            ? "Solo para cerrar posiciones abiertas"
-            : "Only to close open positions",
-          muted: true,
-        },
-        {
-          href: "/cota/risk",
-          title: es ? "Ver mi riesgo y exposición" : "See my risk and exposure",
-          muted: true,
-        },
-        {
-          href: "/cota/deposit",
-          title: es
-            ? "Fondear cuenta Perpl (depositar AUSD)"
-            : "Fund Perpl account (deposit AUSD)",
-          sub: es ? "Cerrado a depósitos nuevos" : "Closed to new deposits",
-          muted: true,
-        },
-      ],
-    });
-  } else {
-    groups[1].items.push({
-      href: "/cota/deposit",
-      title: es
-        ? "Fondear cuenta Perpl (depositar AUSD)"
-        : "Fund Perpl account (deposit AUSD)",
-    });
-    groups.push({
-      label: es ? "Operar en Perpl" : "Trade on Perpl",
-      items: [
-        {
-          href: "/cota/trade",
-          title: es ? "Operar bajo tu correa" : "Trade under your leash",
-        },
-        {
-          href: "/cota/risk",
-          title: es ? "Ver mi riesgo y exposición" : "See my risk and exposure",
-        },
-      ],
-    });
-  }
-
   return (
     <div className="space-y-4">
       {groups.map((g) => (
@@ -258,9 +205,7 @@ function CotaSteps({ lang }: { lang: "es" | "en" }) {
                   className="hover:bg-hull-2/40 active:bg-hull-2/60 flex min-h-12 items-center justify-between gap-3 px-4 py-2.5"
                 >
                   <span className="min-w-0">
-                    <span
-                      className={`block text-sm font-medium ${it.muted ? "text-ink-dim" : "text-ink"}`}
-                    >
+                    <span className="text-ink block text-sm font-medium">
                       {it.title}
                     </span>
                     {it.sub ? (
@@ -544,8 +489,7 @@ export default function CotaPage() {
 
       {/* Every destination, behind one disclosure.
           These links are each a real step and they were each a button on the
-          front of this page. They are grouped by what they are for, and the
-          ones that lead to Perpl — which is closing — sit last, marked. */}
+          front of this page. They are grouped by what they are for. */}
       <Disclosure
         title={lang === "es" ? "Todos los pasos" : "All the steps"}
         sub={
