@@ -1,12 +1,20 @@
 import { NextResponse } from "next/server";
 import { AuthError, clientIp, requirePlayer } from "@/lib/auth";
 import { checkLimit } from "@/lib/ratelimit";
-import { fetchQuote, FundError, isOrigin } from "@/lib/cota/hourly/fund";
+import {
+  fetchQuote,
+  FundError,
+  isOrigin,
+  ORIGINS,
+} from "@/lib/cota/hourly/fund";
+import { REAL_MONEY_CLOSED, realMoneyAllowed } from "@/lib/cota/real-money";
 import { hourlyAccess } from "@/lib/cota/hourly/gate";
 
 // POST /api/cota/hourly/fund {origin, amount}: a one-time address that turns
-// USDC on another chain into USDC in the caller's own Hyperliquid account.
-// Moving money in, so it needs the real-money allowlist and an allowed country.
+// USDC on another chain (or MON on Monad) into USDC in the caller's own
+// Hyperliquid account. Moving money in, so it needs the board's money check and
+// an allowed country. MON also needs the real-money allowlist itself, even when
+// the board is public: see lib/cota/hourly/gate.ts.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +41,11 @@ export async function POST(req: Request) {
     } | null;
     if (!body || !isOrigin(body.origin) || typeof body.amount !== "number")
       return json({ error: "origin and amount are required" }, 400);
+    if (
+      ORIGINS[body.origin].allowlistOnly &&
+      !realMoneyAllowed(player.walletAddress)
+    )
+      return json({ error: "closed", reason: REAL_MONEY_CLOSED }, 403);
     return json(
       await fetchQuote(body.origin, body.amount, player.walletAddress),
     );

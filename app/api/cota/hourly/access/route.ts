@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { AuthError, requirePlayer } from "@/lib/auth";
 import { hourlyAccess } from "@/lib/cota/hourly/gate";
 import { LIMIT, mandateUrl } from "@/lib/cota/hourly/mandate";
+import { realMoneyAllowed } from "@/lib/cota/real-money";
 
 // GET /api/cota/hourly/access: whether the signed-in hunter may open trades
 // on the hourly board, and why not. A hint for the screen only: every call
@@ -19,6 +20,8 @@ export async function GET(req: Request) {
       {
         ...access,
         ready: mandateUrl() !== null,
+        // Funding with MON is founder-only even when the board is public.
+        monFunding: access.open && realMoneyAllowed(player.walletAddress),
         wallet: player.walletAddress,
         limit: LIMIT,
       },

@@ -52,6 +52,8 @@ export interface Access {
   country: string | null;
   ready: boolean;
   wallet: string;
+  /** Whether this wallet may fund with MON; absent from an older server. */
+  monFunding?: boolean;
 }
 
 export interface OpenOrder {

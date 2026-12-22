@@ -220,7 +220,9 @@ if [ -d app/cota ]; then
     ORPHAN=""
     for f in $(find app/cota -mindepth 2 -name page.tsx 2>/dev/null | sort); do
         route=$(dirname "${f#app}")
-        grep -rqF "href=\"$route\"" app components 2>/dev/null || ORPHAN="$ORPHAN $route"
+        # Two spellings count: the JSX attribute, and the `href: "/cota/x"` of a
+        # list of links (the hub's "All the steps" is one).
+        grep -rqF -e "href=\"$route\"" -e "href: \"$route\"" app components 2>/dev/null || ORPHAN="$ORPHAN $route"
     done
     if [ -n "$ORPHAN" ]; then
         fail "cota subpage nothing links to (shipped and unreachable):$ORPHAN"
