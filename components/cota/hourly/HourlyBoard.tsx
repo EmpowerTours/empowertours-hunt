@@ -956,8 +956,14 @@ function Result({
 
 // ---------------------------------------------------------------- the whole thing
 
-/** `back` is the way home, rendered by the page: the app's WebView has no back button. */
-export function HourlyBoard({ back }: { back: React.ReactNode }) {
+interface HourlyBoardProps {
+  /** The way home, rendered by the page: the app's WebView has no back button. */
+  back: React.ReactNode;
+  /** "fund" opens on the funding screen: /cota/deposit is that door. */
+  start?: "fund";
+}
+
+export function HourlyBoard({ back, start }: HourlyBoardProps) {
   const lang: Lang = useLocale() === "es" ? "es" : "en";
   const t = TEXT[lang];
   const auth = useAuthSlot();
@@ -995,7 +1001,7 @@ export function HourlyBoard({ back }: { back: React.ReactNode }) {
     [wallet],
   );
 
-  const [funding, setFunding] = useState(false);
+  const [funding, setFunding] = useState(start === "fund");
   const [bump, setBump] = useState(0);
   const { digest, pick } = saved;
 

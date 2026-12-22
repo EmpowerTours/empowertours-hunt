@@ -12,7 +12,7 @@ import { LinkButton, Panel } from "@/components/ui/primitives";
 // they just earned and asks "now what?".
 //
 // Spanish first (the audience is Guerrero), and honest about the gate: practice
-// is free for everyone, live needs AUSD — so the card never promises a hunter
+// is free for everyone, live needs USDC on Hyperliquid — so the card never promises a hunter
 // with only MON something they can't do yet.
 // ---------------------------------------------------------------------------
 
@@ -21,14 +21,14 @@ const T = {
     eyebrow: "Siguiente paso",
     title: "Pon tu MON a trabajar",
     body: "Opera con una correa que tú pones: marcas el límite y un agente no lo puede cruzar.",
-    note: "Necesitas AUSD en tu cuenta de Perpl para operar.",
+    note: "Se opera en Hyperliquid con USDC.",
     cta: "Abrir Cota",
   },
   en: {
     eyebrow: "Next step",
     title: "Put your MON to work",
     body: "Trade with a leash you set: you draw the limit and an agent can't cross it.",
-    note: "You need AUSD in your Perpl account to trade.",
+    note: "Trades run on Hyperliquid in USDC.",
     cta: "Open Cota",
   },
 } as const;

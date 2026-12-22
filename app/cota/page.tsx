@@ -109,7 +109,7 @@ function Field({
  *
  * One flat stack of twelve identical centred buttons became three labelled
  * groups of left-aligned rows, with one arrow per row on the right.
- * The Perpl screens are not listed.
+ * Funding and signing limits are the Hyperliquid screens (they open the board).
  */
 function CotaSteps({ lang }: { lang: "es" | "en" }) {
   const es = lang === "es";
@@ -129,6 +129,20 @@ function CotaSteps({ lang }: { lang: "es" | "en" }) {
           href: "/cota/hourly",
           title: es ? "Tablero por hora" : "Hourly board",
           sub: es ? "Operaciones reales de BTC" : "Real BTC trades",
+        },
+        {
+          href: "/cota/deposit",
+          title: es
+            ? "Fondear tu cuenta de trading"
+            : "Fund your trading account",
+          sub: es
+            ? "USDC desde Base, Arbitrum, Ethereum o Monad"
+            : "USDC from Base, Arbitrum, Ethereum or Monad",
+        },
+        {
+          href: "/cota/enroll",
+          title: es ? "Firmar tus límites" : "Sign your limits",
+          sub: es ? "Una confirmación con tu passkey" : "One passkey prompt",
         },
         {
           href: "/cota/chips",
@@ -528,15 +542,15 @@ export default function CotaPage() {
               still exists for internal use; nothing in the product points at
               it. */}
           <a
-            href="/cota/enroll"
+            href="/cota/trade"
             className="bg-phosphor text-void flex min-h-14 w-full items-center justify-center rounded-2xl px-5 text-lg font-semibold"
           >
             {lang === "es" ? "Operar en vivo →" : "Trade live →"}
           </a>
           <p className="text-ink-faint text-center text-xs">
             {lang === "es"
-              ? "Necesitas AUSD en tu cuenta de Perpl. Te guiamos para fondearla."
-              : "You need AUSD in your Perpl account. We walk you through funding it."}
+              ? "Se opera en Hyperliquid con USDC. Te guiamos para fondear tu cuenta."
+              : "Trades run on Hyperliquid in USDC. We walk you through funding your account."}
           </p>
         </Panel>
       ) : (

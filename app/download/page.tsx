@@ -72,8 +72,8 @@ export default async function DownloadPage() {
           EmpowerTours for Android
         </h1>
         <p className="text-ink-dim mt-3 leading-snug text-balance">
-          One app. Walk to a cache and get paid in MON, or trade perpetuals on
-          Perpl with a leash you set. Same passkey, same wallet, either door.
+          One app. Walk to a cache and get paid in MON, or trade on Hyperliquid
+          inside a limit you set. Same passkey, same wallet, either door.
         </p>
       </header>
 
@@ -155,7 +155,9 @@ export default async function DownloadPage() {
             page is the substitute for a USB cable: it measures what the device
             can do and says so, so a bug report from three hours away is still
             actionable. */}
-        <LinkButton href="/diag">Sign-in not working? Run diagnostics</LinkButton>
+        <LinkButton href="/diag">
+          Sign-in not working? Run diagnostics
+        </LinkButton>
         <LinkButton href="/cota">Open Cota in this browser</LinkButton>
         <LinkButton href="/hunt">Browse hunts</LinkButton>
       </div>

@@ -77,11 +77,11 @@ const T = {
     noMon:
       "No tienes MON en tu billetera Cota. Envía MON a la dirección de arriba.",
     viewTx: "Ver transacción",
-    next: "Ahora deposita el AUSD en Perpl y opera en Cota.",
+    next: "El trading ahora es en Hyperliquid, que usa USDC, no AUSD. Fondea tu cuenta de trading con USDC.",
     reverted:
       "La transacción se revirtió en la cadena — revisa tu MON y el precio. No se cambió nada.",
     back: "Cota",
-    goTrade: "Depositar AUSD en Perpl →",
+    goTrade: "Fondear tu cuenta de trading →",
     keepGas: "Guarda algo de MON para el gas — no cambies todo tu saldo.",
     overMax: "Deja ~0.05 MON para el gas. Toca Máx.",
     max: "Máx",
@@ -127,11 +127,11 @@ const T = {
     minUnknown: "We couldn't read the desk minimum. Try again in a moment.",
     noMon: "No MON in your Cota wallet. Send MON to the address above.",
     viewTx: "View transaction",
-    next: "Now deposit the AUSD to Perpl and trade on Cota.",
+    next: "Trading now runs on Hyperliquid, which takes USDC, not AUSD. Fund your trading account with USDC.",
     reverted:
       "The transaction reverted on-chain — check your MON balance and the price. Nothing was swapped.",
     back: "Cota",
-    goTrade: "Deposit AUSD to Perpl →",
+    goTrade: "Fund your trading account →",
     keepGas: "Keep some MON for gas — don't swap your whole balance.",
     overMax: "Leave ~0.05 MON for gas. Tap Max.",
     max: "Max",
@@ -366,7 +366,10 @@ function SwapPageInner() {
   }, [monInput, lang, t.tooLittle, t.reverted, refreshBalances, deskMinMon]);
 
   const deskLow =
-    route === "desk" && quote !== null && available !== null && quote > available;
+    route === "desk" &&
+    quote !== null &&
+    available !== null &&
+    quote > available;
   const noMon = monBalance !== null && monBalance === 0n;
   // Cap the amount so a hunter always keeps MON for gas. Derived from the
   // MEASURED cost of this swap and the live price rather than a flat constant:
@@ -413,19 +416,20 @@ function SwapPageInner() {
         </Panel>
       ) : (
         <>
-          {shouldResumeUsdc(usdcBalance, ausdBalance) && usdcBalance !== null && (
-            <Note tone="warn" title={t.resumeTitle}>
-              <span className="block">
-                {t.resumeBody(Number(formatUnits(usdcBalance, 6)).toFixed(2))}
-              </span>
-              <a
-                href="/cota/spot"
-                className="mt-2 block font-semibold underline"
-              >
-                {t.resumeCta}
-              </a>
-            </Note>
-          )}
+          {shouldResumeUsdc(usdcBalance, ausdBalance) &&
+            usdcBalance !== null && (
+              <Note tone="warn" title={t.resumeTitle}>
+                <span className="block">
+                  {t.resumeBody(Number(formatUnits(usdcBalance, 6)).toFixed(2))}
+                </span>
+                <a
+                  href="/cota/spot"
+                  className="mt-2 block font-semibold underline"
+                >
+                  {t.resumeCta}
+                </a>
+              </Note>
+            )}
           <Panel className="space-y-2">
             <p className="text-ink-dim text-xs tracking-wide uppercase">
               {t.wallet}
@@ -526,9 +530,7 @@ function SwapPageInner() {
               <p className="text-ink-faint text-xs leading-snug">
                 {route === "v4" ? t.v4Note : t.deskNote}
               </p>
-              {deskLow && (
-                <Note tone="warn">{t.deskLow}</Note>
-              )}
+              {deskLow && <Note tone="warn">{t.deskLow}</Note>}
               {route === "desk" && deskMinMon !== null && (
                 <p className="text-ink-faint text-xs">
                   {t.deskMin(formatMonCeil(deskMinMon))}
