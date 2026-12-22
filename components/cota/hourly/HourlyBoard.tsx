@@ -197,10 +197,13 @@ function Row({
 function Fund({
   t,
   balance,
+  mon,
   onDone,
 }: {
   t: Words;
   balance: number | null;
+  /** Whether this wallet may fund with MON (founder-only). */
+  mon: boolean;
   onDone: () => void;
 }) {
   const [origin, setOrigin] = useState<Origin>("base");
@@ -227,6 +230,13 @@ function Fund({
     setCopied(true);
   };
   const funded = balance !== null && balance >= MIN_TRADE_USD;
+  const token = ORIGINS[origin].token;
+  const origins = (Object.keys(ORIGINS) as Origin[]).filter(
+    (o) => mon || !ORIGINS[o].allowlistOnly,
+  );
+  // USDC has a fixed range; MON is priced by the bridge, which checks it.
+  const amountOk =
+    token === "USDC" ? Number(amount) >= MIN_FUND_USDC : Number(amount) > 0;
 
   return (
     <>
@@ -237,7 +247,7 @@ function Fund({
         <div className={css.card}>
           <div className={css.label}>{t.fundFrom}</div>
           <div className={css.pills}>
-            {(Object.keys(ORIGINS) as Origin[]).map((o) => (
+            {origins.map((o) => (
               <button
                 key={o}
                 type="button"
@@ -245,12 +255,12 @@ function Fund({
                 aria-pressed={o === origin}
                 onClick={() => setOrigin(o)}
               >
-                {ORIGINS[o].label}
+                {ORIGINS[o].token} · {ORIGINS[o].label}
               </button>
             ))}
           </div>
           <label className={css.label} htmlFor="hourly-fund-amount">
-            {t.fundAmount}
+            {t.fundAmount(token)}
           </label>
           <input
             id="hourly-fund-amount"
@@ -262,7 +272,7 @@ function Fund({
           <button
             type="button"
             className={css.ghost}
-            disabled={busy || !(Number(amount) >= MIN_FUND_USDC)}
+            disabled={busy || !amountOk}
             onClick={ask}
           >
             {t.fundGet}
@@ -273,7 +283,7 @@ function Fund({
       {quote && (
         <>
           <div className={css.card}>
-            <div className={css.small}>{t.fundAddress}</div>
+            <div className={css.small}>{t.fundAddress(quote.token)}</div>
             <div className={css.mono} data-testid="deposit-address">
               {quote.depositAddress}
             </div>
@@ -284,7 +294,7 @@ function Fund({
           <div className={css.card}>
             <Row
               k={t.youSend}
-              v={`${quote.sendUsdc.toFixed(2)} USDC ${t.on} ${ORIGINS[quote.origin].label}`}
+              v={`${quote.send.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${quote.token} ${t.on} ${ORIGINS[quote.origin].label}`}
             />
             <Row k={t.bridgeFee} v={`${quote.feeUsdc.toFixed(2)} USDC`} />
             <Row
@@ -1112,7 +1122,12 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
   if (funding || (!digest && balance !== null && balance < MIN_TRADE_USD)) {
     return (
       <Frame back={back}>
-        <Fund t={t} balance={balance} onDone={() => setFunding(false)} />
+        <Fund
+          t={t}
+          balance={balance}
+          mon={access.monFunding === true}
+          onDone={() => setFunding(false)}
+        />
       </Frame>
     );
   }

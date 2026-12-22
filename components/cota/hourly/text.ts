@@ -17,10 +17,11 @@ export const TEXT = {
     fundStep: "Step 1 of 3 · Hyperliquid",
     fundLead:
       "Your money goes to your own Hyperliquid account. Cota never holds it, and only your passkey can withdraw it.",
-    fundFrom: "Send USDC from",
-    fundAmount: "Amount in USDC",
+    fundFrom: "Send from",
+    fundAmount: (token: string) => `Amount in ${token}`,
     fundGet: "Get my deposit address",
-    fundAddress: "Send exactly this much USDC to your one-time deposit address",
+    fundAddress: (token: string) =>
+      `Send exactly this much ${token} to your one-time deposit address`,
     copy: "Copy address",
     copied: "Copied",
     youSend: "You send",
@@ -146,11 +147,11 @@ export const TEXT = {
     fundStep: "Paso 1 de 3 · Hyperliquid",
     fundLead:
       "Tu dinero va a tu propia cuenta de Hyperliquid. Cota nunca lo tiene, y solo tu passkey puede retirarlo.",
-    fundFrom: "Envía USDC desde",
-    fundAmount: "Monto en USDC",
+    fundFrom: "Envía desde",
+    fundAmount: (token: string) => `Monto en ${token}`,
     fundGet: "Dame mi dirección de depósito",
-    fundAddress:
-      "Envía exactamente este monto de USDC a tu dirección de depósito de un solo uso",
+    fundAddress: (token: string) =>
+      `Envía exactamente este monto de ${token} a tu dirección de depósito de un solo uso`,
     copy: "Copiar dirección",
     copied: "Copiada",
     youSend: "Envías",
