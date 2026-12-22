@@ -56,7 +56,7 @@ type Phase = "idle" | "swapping" | "done" | "error";
 const T = {
   es: {
     title: "Cambia MON por AUSD",
-    lede: "Perpl opera en AUSD. Convierte el MON que cazaste en AUSD para fondear tu cuenta.",
+    lede: "Convierte el MON que cazaste en AUSD, un dólar digital que puedes guardar con intereses.",
     signIn: "Inicia sesión para cambiar",
     wallet: "Tu billetera Cota",
     fund: "Envía MON a esta dirección para cambiarlo aquí.",
@@ -77,11 +77,11 @@ const T = {
     noMon:
       "No tienes MON en tu billetera Cota. Envía MON a la dirección de arriba.",
     viewTx: "Ver transacción",
-    next: "El trading ahora es en Hyperliquid, que usa USDC, no AUSD. Fondea tu cuenta de trading con USDC.",
+    next: "Tu AUSD puede ganar intereses en Aave mientras decides qué hacer con él.",
     reverted:
       "La transacción se revirtió en la cadena — revisa tu MON y el precio. No se cambió nada.",
     back: "Cota",
-    goTrade: "Fondear tu cuenta de trading →",
+    goTrade: "Guardar tu AUSD →",
     keepGas: "Guarda algo de MON para el gas — no cambies todo tu saldo.",
     overMax: "Deja ~0.05 MON para el gas. Toca Máx.",
     max: "Máx",
@@ -108,7 +108,7 @@ const T = {
   },
   en: {
     title: "Swap MON for AUSD",
-    lede: "Perpl trades in AUSD. Turn the MON you hunted into AUSD to fund your account.",
+    lede: "Turn the MON you hunted into AUSD, a digital dollar you can save and earn interest on.",
     signIn: "Sign in to swap",
     wallet: "Your Cota wallet",
     fund: "Send MON to this address to swap it here.",
@@ -127,11 +127,11 @@ const T = {
     minUnknown: "We couldn't read the desk minimum. Try again in a moment.",
     noMon: "No MON in your Cota wallet. Send MON to the address above.",
     viewTx: "View transaction",
-    next: "Trading now runs on Hyperliquid, which takes USDC, not AUSD. Fund your trading account with USDC.",
+    next: "Your AUSD can earn interest on Aave while you decide what to do with it.",
     reverted:
       "The transaction reverted on-chain — check your MON balance and the price. Nothing was swapped.",
     back: "Cota",
-    goTrade: "Fund your trading account →",
+    goTrade: "Save your AUSD →",
     keepGas: "Keep some MON for gas — don't swap your whole balance.",
     overMax: "Leave ~0.05 MON for gas. Tap Max.",
     max: "Max",
@@ -469,7 +469,7 @@ function SwapPageInner() {
                 </a>
               )}
               <a
-                href="/cota/deposit"
+                href="/cota/save"
                 className="bg-phosphor text-void flex min-h-12 w-full items-center justify-center rounded-2xl px-5 text-sm font-semibold"
               >
                 {t.goTrade}

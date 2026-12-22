@@ -162,8 +162,13 @@ function CotaSteps({ lang }: { lang: "es" | "en" }) {
       ],
     },
     {
-      label: es ? "Conseguir AUSD" : "Get AUSD",
+      label: es ? "AUSD y ahorros" : "AUSD and savings",
       items: [
+        {
+          href: "/cota/save",
+          title: es ? "Guardar AUSD o USDC" : "Save AUSD or USDC",
+          sub: es ? "Gana intereses en Aave" : "Earn interest on Aave",
+        },
         {
           href: "/cota/swap",
           title: es ? "Cambiar MON cazado → AUSD" : "Swap hunted MON → AUSD",
