@@ -86,8 +86,8 @@ export interface Scenario {
    * The move at which a close realises exactly the leash's daily-loss ceiling.
    *
    * This is deliberately here INSTEAD of a liquidation price. Perpl documents
-   * `initial_margin` and `maintenance_margin` in contradictory units (see
-   * app/api/cota/risk/route.ts) and the wrong reading errs toward telling
+   * `initial_margin` and `maintenance_margin` in contradictory units, and
+   * the wrong reading errs toward telling
    * somebody they are safe. This number needs none of that: it is your own
    * signed ceiling, run through the same arithmetic as every other row.
    *

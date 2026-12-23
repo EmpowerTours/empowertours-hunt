@@ -107,3 +107,14 @@ export function summarise(fills: Fill[]): TradeResult | null {
     netUsd: grossUsd - feesUsd,
   };
 }
+
+/** The account's balance and open positions (raw; see ./risk.ts parseAccount). */
+export const accountState = (wallet: string) =>
+  info({ type: "clearinghouseState", user: wallet });
+
+/** The order book for `coin` (raw; see ./risk.ts parseBook). */
+export const orderBook = (coin: string) => info({ type: "l2Book", coin });
+
+/** The account's most recent fills, any coin (raw). */
+export const recentFills = (wallet: string) =>
+  info({ type: "userFills", user: wallet });
