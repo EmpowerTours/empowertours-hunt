@@ -1,28 +1,33 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
 import { Note, Panel } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/auth/SignInPrompt";
 import { LanguageSwitch } from "@/components/hunt/LanguageSwitch";
+import {
+  getRisk,
+  getStatus,
+  load,
+  type Status,
+} from "@/lib/cota/hourly/client";
+import type { Risk } from "@/lib/cota/hourly/risk";
 
 // ---------------------------------------------------------------------------
 // The risk screen. One question: how exposed am I, right now, in numbers I can
-// act on.
+// act on. It reads Hyperliquid (this was the Perpl risk screen).
 //
-// Two decisions shape it.
+// It leads with what selling NOW would leave, not the gain against the mark. A
+// hunter cannot sell at the mark: they sell into the bids, having already paid
+// a fee to open and paying one more to leave. Leading with the mark number
+// would be the prettier lie.
 //
-// It leads with what a close WOULD REALISE, not unrealised PnL against the mark.
-// A hunter cannot sell at the mark — they sell into the bid, having already paid
-// fees, and paying one more to leave. On MON that gap is ~30 bps, which is the
-// width of the band where a position reads green and pays out red. Leading with
-// the mark number would be the prettier lie.
+// It shows a liquidation price, because Hyperliquid states one for each
+// position. When it gives none, the row says so instead of showing a guess.
 //
-// It shows no liquidation price. Perpl's own docs give the margin fractions in
-// contradictory units, and the wrong reading errs toward telling somebody they
-// are safe. The panel says that plainly instead of drawing a number that might
-// be four times wrong in the comforting direction.
+// The limit section comes from Mandate and needs the limit's id, which is kept
+// on the phone that signed it. On another device that section says so.
 // ---------------------------------------------------------------------------
 
 type Lang = "es" | "en";
@@ -30,107 +35,77 @@ type Lang = "es" | "en";
 const T = {
   es: {
     title: "Riesgo",
-    lede: "Tu exposición ahora mismo, leída de la casa.",
+    lede: "Tu exposición ahora mismo, leída de Hyperliquid.",
     signIn: "Inicia sesión",
-    none: "Sin correa activa. Firma una Cota para empezar.",
     flat: "Sin posición abierta.",
-    loading: "Leyendo tu exposición desde la casa…",
-    closeNow: "Si cierras ahora",
+    loading: "Leyendo tu exposición desde Hyperliquid…",
+    failed:
+      "No se pudo leer Hyperliquid ahora. Esto no significa que no tengas posición.",
+    closeNow: "Si vendes ahora",
     closeNote:
-      "Neto: precio de salida real, menos comisiones pagadas y la de cerrar.",
+      "Neto: el precio real de salida, menos las comisiones ya pagadas y la de salir.",
+    closeUnknown: "No se pudo calcular ahora.",
     markPnl: "Contra el precio medio",
     markNote: "Lo que muestran otros paneles. No es lo que recibes.",
     position: "Posición",
+    long: "Compra",
+    short: "Venta",
     entry: "Entrada",
-    mark: "Precio",
     exitAt: "Saldrías a",
-    leashUse: "Uso de la correa",
-    notional: "Nocional abierto",
+    liq: "Precio de liquidación",
+    liqNone: "Hyperliquid no da uno",
+    held: "Se vende sola en",
+    limitUse: "Uso de tu límite",
+    notional: "Abierto ahora",
     trades: "Operaciones hoy",
     loss: "Pérdida hoy",
-    lossUnknown: "No verificable — la correa rechaza abrir",
-    venue: "Cuenta en Perpl",
-    forwarding: "Reenvío de órdenes",
-    on: "activo",
-    off: "APAGADO",
-    free: "Colateral libre",
-    agent: "Agente",
-    agentOff: "apagado",
-    noLiq: "Sin precio de liquidación",
+    limitElsewhere:
+      "Tu límite se guarda en el teléfono donde lo firmaste. Ábrelo ahí para ver cuánto llevas usado.",
+    limitStopped: "Este límite ya no está activo.",
+    account: "Cuenta en Hyperliquid",
+    value: "Valor de la cuenta",
+    free: "Libre para retirar",
     back: "Cota",
     results: "Ver lo que han dado mis operaciones →",
+    board: "Ir al tablero →",
   },
   en: {
     title: "Risk",
-    lede: "Your exposure right now, read from the venue.",
+    lede: "Your exposure right now, read from Hyperliquid.",
     signIn: "Sign in",
-    none: "No active leash. Sign a Cota to begin.",
     flat: "No open position.",
-    loading: "Reading your exposure from the venue…",
-    closeNow: "If you close now",
-    closeNote: "Net: the real exit price, less fees paid and the fee to close.",
+    loading: "Reading your exposure from Hyperliquid…",
+    failed:
+      "Could not read Hyperliquid right now. That does not mean you have no position.",
+    closeNow: "If you sell now",
+    closeNote:
+      "Net: the real exit price, less the fees already paid and the fee to leave.",
+    closeUnknown: "Could not be worked out right now.",
     markPnl: "Against the mark",
     markNote: "What other dashboards show. It is not what you receive.",
     position: "Position",
+    long: "Long",
+    short: "Short",
     entry: "Entry",
-    mark: "Mark",
     exitAt: "You would exit at",
-    leashUse: "Leash used",
-    notional: "Open notional",
+    liq: "Liquidation price",
+    liqNone: "Hyperliquid gives none",
+    held: "Sells itself at",
+    limitUse: "Your limit, used",
+    notional: "Open now",
     trades: "Trades today",
     loss: "Loss today",
-    lossUnknown: "Not verifiable — the leash is refusing opens",
-    venue: "Perpl account",
-    forwarding: "Order forwarding",
-    on: "on",
-    off: "OFF",
-    free: "Free collateral",
-    agent: "Agent",
-    agentOff: "off",
-    noLiq: "No liquidation price",
+    limitElsewhere:
+      "Your limit is kept on the phone you signed it with. Open this there to see how much of it is used.",
+    limitStopped: "This limit is no longer active.",
+    account: "Hyperliquid account",
+    value: "Account value",
+    free: "Free to withdraw",
     back: "Cota",
     results: "See what my trades made →",
+    board: "Go to the board →",
   },
 } as const;
-
-interface Risk {
-  market?: string;
-  markUsd?: number;
-  leash: {
-    digest: string;
-    maxNotionalUsd: number;
-    maxLeverageX: number;
-    maxDailyLossUsd: number;
-    maxTradesPerDay: number;
-  } | null;
-  used?: {
-    openNotionalUsd: number | null;
-    tradesToday: number | null;
-    lossTodayUsd: number | null;
-    lossVerifiable: boolean;
-  };
-  position?: {
-    side: string;
-    sizeUnits: number;
-    entryUsd: number | null;
-    leverageX: number;
-    exitPriceUsd: number | null;
-    notionalUsd: number;
-    markPnlUsd: number | null;
-    closeNowUsd: number | null;
-    closeNowBps: number | null;
-  } | null;
-  venue?: {
-    accountId: number;
-    forwardingAllowed: boolean;
-    availableUsd: number;
-  } | null;
-  agent?: {
-    mode: string;
-    recent: { id: string; act: string; why: string; at: string }[];
-  };
-  omitted?: { liquidationPrice: string };
-}
 
 function Bar({ used, cap }: { used: number | null; cap: number }) {
   // An unknown is not a zero. A bar drawn at 0% for a number we could not read
@@ -149,40 +124,74 @@ function Bar({ used, cap }: { used: number | null; cap: number }) {
   );
 }
 
+function Use({
+  label,
+  used,
+  cap,
+  dp,
+}: {
+  label: string;
+  used: number | null;
+  cap: number | null;
+  dp: number;
+}) {
+  if (cap === null) return null;
+  return (
+    <div className="space-y-1">
+      <div className="text-ink-dim flex justify-between text-xs">
+        <span>{label}</span>
+        <span className="font-mono">
+          {used === null ? "—" : used.toFixed(dp)} / {cap}
+        </span>
+      </div>
+      <Bar used={used} cap={cap} />
+    </div>
+  );
+}
+
+const num = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+const price = (v: number) =>
+  v.toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 1 : 6 });
+const signed = (v: number, dp = 4) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
+
+type Reading = Risk | "failed" | null;
+
 export default function RiskPage() {
   const lang: Lang = useLocale() === "es" ? "es" : "en";
   const t = T[lang];
   const auth = useAuthSlot();
-  const [risk, setRisk] = useState<Risk | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const res = await fetch("/api/cota/risk");
-      if (!res.ok) return;
-      setRisk((await res.json()) as Risk);
-    } catch {
-      // Keep the last reading. Blanking the screen on a dropped request tells a
-      // hunter their exposure is gone, which is the worst thing this page could
-      // say untruthfully.
-    }
-  }, []);
+  const wallet = auth.status === "signed-in" ? auth.walletAddress : null;
+  const [risk, setRisk] = useState<Reading>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [hasLimit, setHasLimit] = useState<boolean | null>(null);
 
   useEffect(() => {
+    if (!wallet) return;
     let live = true;
     const tick = () => {
-      if (live) void refresh();
+      getRisk()
+        .then((r) => live && setRisk(r))
+        // Keep the last reading. Blanking the screen on a dropped request
+        // tells a hunter their exposure is gone, which is the worst thing this
+        // page could say untruthfully. Only a first read that fails says so.
+        .catch(() => live && setRisk((prev) => prev ?? "failed"));
+      const digest = load(wallet).digest;
+      if (live) setHasLimit(Boolean(digest));
+      if (digest)
+        getStatus(digest)
+          .then((s) => live && setStatus(s))
+          .catch(() => {});
     };
     tick();
-    const id = setInterval(tick, 8000);
+    const id = window.setInterval(tick, 8000);
     return () => {
       live = false;
-      clearInterval(id);
+      window.clearInterval(id);
     };
-  }, [refresh]);
+  }, [wallet]);
 
-  const p = risk?.position ?? null;
-  const usd = (v: number | null | undefined, dp = 4) =>
-    v === null || v === undefined ? "—" : v.toFixed(dp);
+  const positions = risk && risk !== "failed" ? risk.positions : [];
 
   return (
     <main className="safe-top safe-bottom text-ink mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 py-6">
@@ -197,202 +206,171 @@ export default function RiskPage() {
         <LanguageSwitch className="shrink-0" />
       </header>
 
-      {auth.status !== "signed-in" ? (
+      {!wallet ? (
         <Panel>
           <SignInPrompt label={t.signIn} />
         </Panel>
       ) : risk === null ? (
-        /* LOADING IS NOT "NO POSITION".
-           Until this resolves, `risk` is null and `p` is null with it, which
-           fell straight through to "No open position." — so the screen whose
-           entire job is reporting exposure announced that there was none while
-           it was still finding out. It read as an answer, it took a few
-           seconds, and it was wrong for every one of them. */
+        /* LOADING IS NOT "NO POSITION". Until the first read resolves the
+           screen says it is reading, never that there is nothing. */
         <Panel>
           <p className="text-ink-dim text-sm">{t.loading}</p>
         </Panel>
-      ) : risk.leash === null ? (
-        <Panel className="space-y-3">
-          <p className="text-ink-dim text-sm">{t.none}</p>
-          <a
-            href="/cota/history"
-            className="text-phosphor block text-sm hover:underline"
-          >
-            {t.results}
-          </a>
-        </Panel>
+      ) : risk === "failed" ? (
+        <div role="alert">
+          <Note tone="warn">{t.failed}</Note>
+        </div>
       ) : (
         <>
+          {positions.length === 0 && (
+            <Panel className="space-y-3">
+              <p className="text-ink-dim text-xs tracking-wide uppercase">
+                {t.closeNow}
+              </p>
+              <p className="text-ink-faint text-sm">{t.flat}</p>
+              <a
+                href="/cota/history"
+                className="text-phosphor block text-sm hover:underline"
+              >
+                {t.results}
+              </a>
+            </Panel>
+          )}
+
+          {positions.map((p) => {
+            const c = p.closeNow;
+            const order = status?.open_orders.find(
+              (o) => o.hold && typeof o.target_price === "number",
+            );
+            return (
+              <div key={p.coin} className="space-y-4">
+                <Panel className="space-y-3">
+                  <p className="text-ink-dim text-xs tracking-wide uppercase">
+                    {t.closeNow} · {p.coin}
+                  </p>
+                  {c === null ? (
+                    <p className="text-ink-faint text-sm">{t.closeUnknown}</p>
+                  ) : (
+                    <>
+                      <p
+                        className={`font-mono text-3xl font-bold ${
+                          c.netUsd >= 0 ? "text-[#4ade80]" : "text-alert"
+                        }`}
+                      >
+                        {signed(c.netUsd)}
+                        <span className="text-ink-dim ml-2 text-base font-normal">
+                          {signed(c.netBps, 0)} bps
+                        </span>
+                      </p>
+                      <p className="text-ink-faint text-xs">{t.closeNote}</p>
+                    </>
+                  )}
+                  <div className="border-hull-line text-ink-dim border-t pt-2 text-xs">
+                    <div className="flex justify-between">
+                      <span>{t.markPnl}</span>
+                      <span className="font-mono">{signed(p.markPnlUsd)}</span>
+                    </div>
+                    <p className="text-ink-faint mt-1">{t.markNote}</p>
+                  </div>
+                </Panel>
+
+                <Panel className="space-y-1">
+                  <p className="text-ink-dim text-xs tracking-wide uppercase">
+                    {t.position}
+                  </p>
+                  <div className="text-ink flex justify-between font-semibold">
+                    <span>
+                      {p.side === "long" ? t.long : t.short} {p.size} {p.coin}
+                    </span>
+                    <span className="font-mono text-sm">{p.leverage}x</span>
+                  </div>
+                  {(
+                    [
+                      [t.entry, price(p.entry)],
+                      [t.exitAt, c ? price(c.exit) : "—"],
+                      [
+                        t.liq,
+                        p.liquidation === null
+                          ? t.liqNone
+                          : price(p.liquidation),
+                      ],
+                      ...(order && p.coin === "BTC"
+                        ? [
+                            [
+                              t.held,
+                              price(order.target_price as number),
+                            ] as const,
+                          ]
+                        : []),
+                    ] as const
+                  ).map(([k, v]) => (
+                    <div
+                      key={k}
+                      className="text-ink-dim flex justify-between text-xs"
+                    >
+                      <span>{k}</span>
+                      <span className="font-mono">{v}</span>
+                    </div>
+                  ))}
+                </Panel>
+              </div>
+            );
+          })}
+
           <Panel className="space-y-3">
             <p className="text-ink-dim text-xs tracking-wide uppercase">
-              {t.closeNow}
+              {t.limitUse}
             </p>
-            {p === null ? (
-              <>
-                <p className="text-ink-faint text-sm">{t.flat}</p>
-                <a
-                  href="/cota/history"
-                  className="text-phosphor block text-sm hover:underline"
-                >
-                  {t.results}
-                </a>
-              </>
+            {hasLimit === false ? (
+              <p className="text-ink-faint text-sm">{t.limitElsewhere}</p>
+            ) : status === null ? (
+              <p className="text-ink-faint text-sm">…</p>
             ) : (
               <>
-                <p
-                  className={`font-mono text-3xl font-bold ${
-                    (p.closeNowUsd ?? 0) >= 0 ? "text-[#4ade80]" : "text-alert"
-                  }`}
-                >
-                  {p.closeNowUsd === null
-                    ? "—"
-                    : `${p.closeNowUsd >= 0 ? "+" : ""}${usd(p.closeNowUsd)}`}
-                  <span className="text-ink-dim ml-2 text-base font-normal">
-                    {p.closeNowBps === null
-                      ? ""
-                      : `${p.closeNowBps >= 0 ? "+" : ""}${p.closeNowBps.toFixed(0)} bps`}
-                  </span>
-                </p>
-                <p className="text-ink-faint text-xs">{t.closeNote}</p>
-                <div className="border-hull-line text-ink-dim border-t pt-2 text-xs">
-                  <div className="flex justify-between">
-                    <span>{t.markPnl}</span>
-                    <span className="font-mono">
-                      {p.markPnlUsd === null
-                        ? "—"
-                        : `${p.markPnlUsd >= 0 ? "+" : ""}${usd(p.markPnlUsd)}`}
-                    </span>
-                  </div>
-                  <p className="text-ink-faint mt-1">{t.markNote}</p>
-                </div>
+                {(status.stopped || !status.key_present) && (
+                  <p className="text-alert text-xs">{t.limitStopped}</p>
+                )}
+                <Use
+                  label={t.notional}
+                  used={num(status.in_use_usd)}
+                  cap={num(status.mandate.max_notional_usd)}
+                  dp={2}
+                />
+                <Use
+                  label={t.trades}
+                  used={num(status.trades_today)}
+                  cap={num(status.mandate.max_trades_per_day)}
+                  dp={0}
+                />
+                <Use
+                  label={t.loss}
+                  used={num(status.lost_today_usd)}
+                  cap={num(status.max_daily_loss_usd)}
+                  dp={2}
+                />
               </>
             )}
+            <a
+              href="/cota/hourly"
+              className="text-phosphor block text-sm hover:underline"
+            >
+              {t.board}
+            </a>
           </Panel>
 
-          {p && (
-            <Panel className="space-y-1">
-              <p className="text-ink-dim text-xs tracking-wide uppercase">
-                {t.position}
-              </p>
-              <div className="text-ink flex justify-between font-semibold">
-                <span>
-                  {p.side} {p.sizeUnits} {risk?.market}
-                </span>
-                <span className="font-mono text-sm">{p.leverageX}x</span>
-              </div>
-              {(
-                [
-                  [t.entry, usd(p.entryUsd, 6)],
-                  [t.mark, usd(risk?.markUsd, 6)],
-                  [t.exitAt, usd(p.exitPriceUsd, 6)],
-                ] as const
-              ).map(([k, v]) => (
-                <div
-                  key={k}
-                  className="text-ink-dim flex justify-between text-xs"
-                >
-                  <span>{k}</span>
-                  <span className="font-mono">{v}</span>
-                </div>
-              ))}
-            </Panel>
-          )}
-
-          <Panel className="space-y-3">
+          <Panel className="space-y-1">
             <p className="text-ink-dim text-xs tracking-wide uppercase">
-              {t.leashUse}
+              {t.account}
             </p>
-            {risk?.leash && (
-              <>
-                <div className="space-y-1">
-                  <div className="text-ink-dim flex justify-between text-xs">
-                    <span>{t.notional}</span>
-                    <span className="font-mono">
-                      {usd(risk.used?.openNotionalUsd, 2)} /{" "}
-                      {risk.leash.maxNotionalUsd}
-                    </span>
-                  </div>
-                  <Bar
-                    used={risk.used?.openNotionalUsd ?? null}
-                    cap={risk.leash.maxNotionalUsd}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-ink-dim flex justify-between text-xs">
-                    <span>{t.trades}</span>
-                    <span className="font-mono">
-                      {risk.used?.tradesToday ?? "—"} /{" "}
-                      {risk.leash.maxTradesPerDay}
-                    </span>
-                  </div>
-                  <Bar
-                    used={risk.used?.tradesToday ?? null}
-                    cap={risk.leash.maxTradesPerDay}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-ink-dim flex justify-between text-xs">
-                    <span>{t.loss}</span>
-                    <span className="font-mono">
-                      {risk.used?.lossVerifiable
-                        ? `${usd(risk.used?.lossTodayUsd, 4)} / ${risk.leash.maxDailyLossUsd}`
-                        : "—"}
-                    </span>
-                  </div>
-                  <Bar
-                    used={
-                      risk.used?.lossVerifiable
-                        ? (risk.used?.lossTodayUsd ?? 0)
-                        : null
-                    }
-                    cap={risk.leash.maxDailyLossUsd}
-                  />
-                  {risk.used && !risk.used.lossVerifiable && (
-                    <p className="text-alert text-xs">{t.lossUnknown}</p>
-                  )}
-                </div>
-              </>
-            )}
+            <div className="text-ink-dim flex justify-between text-xs">
+              <span>{t.value}</span>
+              <span className="font-mono">{risk.valueUsd.toFixed(2)} USDC</span>
+            </div>
+            <div className="text-ink-dim flex justify-between text-xs">
+              <span>{t.free}</span>
+              <span className="font-mono">{risk.freeUsd.toFixed(2)} USDC</span>
+            </div>
           </Panel>
-
-          {risk?.venue && (
-            <Panel className="space-y-1">
-              <p className="text-ink-dim text-xs tracking-wide uppercase">
-                {t.venue} · {risk.venue.accountId}
-              </p>
-              <div className="text-ink-dim flex justify-between text-xs">
-                <span>{t.forwarding}</span>
-                <span
-                  className={
-                    risk.venue.forwardingAllowed
-                      ? "text-[#4ade80] font-mono"
-                      : "text-alert font-mono font-bold"
-                  }
-                >
-                  {risk.venue.forwardingAllowed ? t.on : t.off}
-                </span>
-              </div>
-              <div className="text-ink-dim flex justify-between text-xs">
-                <span>{t.free}</span>
-                <span className="font-mono">
-                  {usd(risk.venue.availableUsd, 4)}
-                </span>
-              </div>
-              <div className="text-ink-dim flex justify-between text-xs">
-                <span>{t.agent}</span>
-                <span className="font-mono">
-                  {risk.agent?.mode === "off" ? t.agentOff : risk.agent?.mode}
-                </span>
-              </div>
-            </Panel>
-          )}
-
-          {risk?.omitted && (
-            <Note tone="info">
-              <span className="font-semibold">{t.noLiq}</span> —{" "}
-              {risk.omitted.liquidationPrice}
-            </Note>
-          )}
         </>
       )}
     </main>

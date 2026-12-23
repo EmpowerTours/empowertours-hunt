@@ -11,6 +11,8 @@ import type { Side } from "./round";
 import type { FundQuote, Origin } from "./fund";
 import type { TradeResult } from "./venue";
 
+import type { Risk } from "./risk";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -75,8 +77,14 @@ export interface Status {
   trades_today: number;
   lost_today_usd?: number;
   max_daily_loss_usd?: number;
+  /** Dollars of position open under this limit now. */
+  in_use_usd?: number;
   open_orders: OpenOrder[];
-  mandate: { not_after: number };
+  mandate: {
+    not_after: number;
+    max_notional_usd?: number;
+    max_trades_per_day?: number;
+  };
 }
 
 export const getAccess = () => get<Access>("/api/cota/hourly/access");
@@ -86,6 +94,7 @@ export const getBalance = (wallet: string) =>
   get<{ account_value_usd: number }>(mandate(`hl/account/${wallet}`)).then(
     (b) => b.account_value_usd,
   );
+export const getRisk = () => get<Risk>("/api/cota/hourly/risk");
 export const getMarket = (sinceMs?: number) =>
   get<{ btc: number; trade?: TradeResult | null }>(
     `/api/cota/hourly/market${sinceMs ? `?since=${sinceMs}` : ""}`,
