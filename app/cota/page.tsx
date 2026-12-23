@@ -1,108 +1,25 @@
 "use client";
 
-import { useRealMoneyAccess } from "@/components/cota/RealMoneyAccess";
-
 import Link from "next/link";
-import { trackActivation, trackCoreAction } from "@/components/analytics/track";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useAuthSlot } from "@/app/providers";
 import { LanguageSwitch } from "@/components/hunt/LanguageSwitch";
-import {
-  Button,
-  Disclosure,
-  Note,
-  Panel,
-  Pill,
-} from "@/components/ui/primitives";
+import { Disclosure, Panel } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/auth/SignInPrompt";
 import { LeashHistory } from "@/components/cota/LeashHistory";
-import { readback } from "@/lib/cota/readback";
-import { leverageX100, LossyScaleError, usdE6 } from "@/lib/cota/scale";
-import { newBrowserNonce, signAndAnchorCota } from "@/lib/cota/sign";
-import type { CotaMessage } from "@/lib/cota/typedData";
 
 // ---------------------------------------------------------------------------
-// Signing a Cota.
+// The Cota hub.
 //
-// The screen is built around the read-back, not the form. A player agreeing to
-// what software may do on their behalf needs to see the agreement in sentences
-// before the passkey prompt — the inputs are just how the sentences get their
-// numbers, and they are the less important half of this page.
+// This page used to be a form: a hunter typed their own limits and signed a
+// Perpl "leash". Perpl closed, and on Hyperliquid the limit is signed inside
+// the board, with caps fixed on the server (lib/cota/hourly/mandate.ts) and
+// only the daily loss chosen. So the form is gone and the hub is what it was
+// already becoming: one door to the board, and the list of everything else.
 //
-// Spanish first. The audience is Guerrero, and a financial limit read in a
-// second language is a limit somebody half-understood.
+// The leashes signed on Perpl stay readable below as a record.
 // ---------------------------------------------------------------------------
-
-interface Market {
-  market: string;
-  midUsdE6: string;
-}
-
-/**
- * Defaults chosen to be small.
- *
- * A player who signs without touching anything should end up with a bound that
- * cannot hurt them. Generous defaults on a screen most people will not read
- * carefully would make the ceiling a formality.
- */
-const DEFAULTS = {
-  maxNotional: 50,
-  maxLeverage: 2,
-  maxDailyLoss: 10,
-  maxTradesPerDay: 5,
-  days: 30,
-};
-
-// A live leash smaller than this can never place a fillable order: a MON market
-// order under ~$3 comes back TakerOrderSettlementFailed (chain-verified — a $1
-// order filled 0, a $3 order filled fully). Signing one wastes a real signature
-// and, if anchored, real gas on a leash that authorises nothing tradable. The
-// app refuses it rather than leaving the check to someone reading the database.
-const MIN_LIVE_NOTIONAL_USD = 3;
-
-function Field({
-  label,
-  value,
-  onChange,
-  suffix,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  step?: number;
-  min?: number;
-  suffix?: string;
-}) {
-  // A local string buffer, not the numeric value, drives the input. type=number
-  // with a numeric controlled value made "50" → clear → "0" sticky, so typing
-  // 10 read as "010" and stored $1. A decimal text field over a sanitized
-  // string clears and retypes cleanly. The parent seeds these once and never
-  // changes them externally, so no value→buffer sync is needed.
-  const [buf, setBuf] = useState(String(value));
-  return (
-    <label className="block">
-      <span className="text-ink-dim font-mono text-xs tracking-[0.14em] uppercase">
-        {label}
-      </span>
-      <div className="mt-1.5 flex items-center gap-2">
-        <input
-          inputMode="decimal"
-          value={buf}
-          onChange={(e) => {
-            const cleaned = e.target.value.replace(/[^0-9.]/g, "");
-            setBuf(cleaned);
-            onChange(cleaned === "" || cleaned === "." ? 0 : Number(cleaned));
-          }}
-          className="border-hull-line bg-hull-2 text-ink min-h-14 w-full rounded-2xl border-2 px-4 text-lg tabular-nums"
-        />
-        {suffix ? (
-          <span className="text-ink-faint w-8 shrink-0 text-lg">{suffix}</span>
-        ) : null}
-      </div>
-    </label>
-  );
-}
 
 /**
  * The "All the steps" list on the Cota hub.
@@ -253,26 +170,6 @@ export default function CotaPage() {
   const t = useTranslations("cota");
   // The read-back carries both languages per line; the active locale picks one.
   const lang = useLocale() === "es" ? "es" : "en";
-  // Founder-only real money (lib/cota/real-money.ts). Closed: the one-click
-  // panel is replaced by the notice and signing a leash is disabled.
-  const realMoney = useRealMoneyAccess();
-
-  const [markets, setMarkets] = useState<Market[] | null>(null);
-  const [marketsFailed, setMarketsFailed] = useState(false);
-  const [market, setMarket] = useState<string | null>(null);
-
-  const [maxNotional, setMaxNotional] = useState(DEFAULTS.maxNotional);
-  const [maxLeverage, setMaxLeverage] = useState(DEFAULTS.maxLeverage);
-  const [maxDailyLoss, setMaxDailyLoss] = useState(DEFAULTS.maxDailyLoss);
-  const [maxTrades, setMaxTrades] = useState(DEFAULTS.maxTradesPerDay);
-  const [days, setDays] = useState(DEFAULTS.days);
-
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [signedDigest, setSignedDigest] = useState<string | null>(null);
-  // Monad tx that anchored the leash to AuditAnchorV2, once it lands. Null while
-  // un-anchored (anchoring is a separate act that can be off or can fail).
-  const [anchorTx, setAnchorTx] = useState<string | null>(null);
   // The way to the game, which is NOT always a same-origin path.
   //
   // lib/host.ts redirects every /hunt route on the cota.* host back to /cota,
@@ -306,141 +203,6 @@ export default function CotaPage() {
     });
   }, []);
   const crossesHost = huntHref !== null && huntHref.startsWith("http");
-  // PRACTICE MODE IS GONE. It never was a sandbox: it signed the same message
-  // with the same real passkey, posted the same body to the same table, and
-  // differed only in skipping the on-chain anchor. Nothing on the row recorded
-  // which mode it came from, so the leash history correctly showed real
-  // leashes to someone who believed they were practising. The paper-trading
-  // simulator that lived at /cota/practice has been removed too.
-
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      try {
-        const res = await fetch("/api/cota/markets");
-        if (!res.ok) throw new Error(String(res.status));
-        const body = (await res.json()) as { markets: Market[] };
-        if (!live) return;
-        setMarkets(body.markets);
-        setMarket((m) => m ?? body.markets[0]?.market ?? null);
-      } catch {
-        if (live) setMarketsFailed(true);
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  /**
-   * The ceilings, and nothing that depends on a clock.
-   *
-   * Returns null when any field cannot be represented exactly — scale.ts throws
-   * rather than rounding, and a ceiling that was quietly rounded is a ceiling
-   * nobody agreed to. The sign button stays disabled instead.
-   */
-  const ceilings = useMemo(() => {
-    if (market === null) return null;
-    try {
-      return {
-        venue: "perpl" as const,
-        markets: [market],
-        maxNotionalUsdE6: usdE6(maxNotional, "maxNotional"),
-        maxLeverageX100: leverageX100(maxLeverage, "maxLeverage"),
-        maxDailyLossUsdE6: usdE6(maxDailyLoss, "maxDailyLoss"),
-        maxTradesPerDay: Math.floor(maxTrades),
-      };
-    } catch (err) {
-      if (err instanceof LossyScaleError) return null;
-      throw err;
-    }
-  }, [market, maxNotional, maxLeverage, maxDailyLoss, maxTrades]);
-
-  const durationDays = Math.max(1, Math.floor(days));
-  const durationSeconds = BigInt(durationDays) * 86_400n;
-
-  /**
-   * The expiry reads as a duration, not a date.
-   *
-   * Before a signature exists there is no absolute date to show: the window
-   * starts when the player signs. A date computed at page load would print a
-   * promise slightly different from the one actually signed.
-   */
-  const lines = useMemo(
-    () =>
-      ceilings
-        ? readback(ceilings, { kind: "afterSigning", days: durationDays })
-        : [],
-    [ceilings, durationDays],
-  );
-
-  const onSign = useCallback(async () => {
-    if (ceilings === null) return;
-    setBusy(true);
-    setError(null);
-    try {
-      // Clock and nonce read HERE, not during render: clientTs must be inside
-      // the skew window when the signature is made, and the nonce is
-      // single-use per signature.
-      const now = BigInt(Math.floor(Date.now() / 1000));
-      const message: CotaMessage = {
-        ...ceilings,
-        notBefore: now,
-        notAfter: now + durationSeconds,
-        clientTs: now,
-        nonce: newBrowserNonce(),
-      };
-      // Anchoring always happens: it costs gas and makes a real trading
-      // authorisation independently verifiable, and every leash signed here is
-      // now a real one.
-      const signed = await signAndAnchorCota(message);
-      const signature: `0x${string}` = signed.signature;
-      const anchorTxHash: string | null = signed.anchorTxHash;
-      const res = await fetch("/api/cota", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          venue: message.venue,
-          markets: message.markets,
-          maxNotionalUsdE6: message.maxNotionalUsdE6.toString(),
-          maxLeverageX100: message.maxLeverageX100.toString(),
-          maxDailyLossUsdE6: message.maxDailyLossUsdE6.toString(),
-          maxTradesPerDay: message.maxTradesPerDay,
-          notBefore: message.notBefore.toString(),
-          notAfter: message.notAfter.toString(),
-          clientTs: message.clientTs.toString(),
-          nonce: message.nonce,
-          signature,
-          ...(anchorTxHash ? { anchorTxHash } : {}),
-        }),
-      });
-      const body = (await res.json()) as {
-        cota?: { digest: string; anchorTxHash?: string | null };
-        // Decided by the server against this player's own rows — the browser
-        // cannot know whether a second device already signed one.
-        isFirstLeash?: boolean;
-        error?: string;
-      };
-      if (!res.ok) throw new Error(body.error ?? String(res.status));
-      setSignedDigest(body.cota?.digest ?? null);
-      // Prefer the server-verified hash; fall back to what we anchored.
-      setAnchorTx(body.cota?.anchorTxHash ?? anchorTxHash ?? null);
-      // Signing a leash IS the core job this product exists for, so it is the
-      // activation event — but only the FIRST one, and only the server knows
-      // which that is. `anchored` is a boolean, not the hash: whether the
-      // on-chain record exists is the interesting fact, and the hash itself
-      // would be a unique per-user identifier.
-      if (body.isFirstLeash === true) trackActivation("leash_signed");
-      trackCoreAction("leash_signed", {
-        anchored: (body.cota?.anchorTxHash ?? anchorTxHash) !== null,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "failed");
-    } finally {
-      setBusy(false);
-    }
-  }, [ceilings, durationSeconds]);
-
   return (
     <main className="safe-top safe-bottom mx-auto w-full max-w-lg space-y-4 p-4 pb-24">
       {/* Came from the game: a slim way back, unchanged. */}
@@ -506,213 +268,42 @@ export default function CotaPage() {
           <p className="text-ink text-sm">{t("signInBody")}</p>
           <SignInPrompt label={t("signIn")} />
         </Panel>
-      ) : signedDigest !== null ? (
+      ) : (
         <Panel className="space-y-3">
-          <Pill color="#4ade80">{t("signed")}</Pill>
-          <p className="text-ink text-sm">{t("signedBody")}</p>
-          <p className="text-ink-faint font-mono text-[11px] break-all">
-            {signedDigest}
+          <h2 className="text-ink text-lg font-semibold">
+            {lang === "es" ? "Opera en Hyperliquid" : "Trade on Hyperliquid"}
+          </h2>
+          <p className="text-ink-dim text-sm leading-snug">
+            {lang === "es"
+              ? "Fondea con USDC, firma tus límites una vez con tu passkey, y cada jugada es una operación real de BTC. Ninguna operación puede pasar de lo que firmaste."
+              : "Fund with USDC, sign your limits once with your passkey, and each pick is one real BTC trade. No trade can go past what you signed."}
           </p>
-          {anchorTx ? (
-            <a
-              href={`https://monadscan.com/tx/${anchorTx}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#4ade80] underline"
-            >
-              {lang === "es"
-                ? "Anclado en Monad ✓ ver tx"
-                : "Anchored on Monad ✓ view tx"}
-            </a>
-          ) : (
-            <p className="text-ink-faint text-[11px]">
-              {lang === "es"
-                ? "Firmado y verificable. Anclaje on-chain pendiente."
-                : "Signed and verifiable. On-chain anchor pending."}
-            </p>
-          )}
-          <Button
-            tone="ghost"
-            onClick={() => {
-              setSignedDigest(null);
-              setAnchorTx(null);
-            }}
-          >
-            {t("another")}
-          </Button>
-          {/* One door. The paper simulator is deliberately NOT linked: offering
-              "try it with fake money" next to a real-money product taught
-              people the two were interchangeable, and a tester's wallet showed
-              "Práctica" while they were looking at live balances. The route
-              still exists for internal use; nothing in the product points at
-              it. */}
           <a
             href="/cota/trade"
             className="bg-phosphor text-void flex min-h-14 w-full items-center justify-center rounded-2xl px-5 text-lg font-semibold"
           >
-            {lang === "es" ? "Operar en vivo →" : "Trade live →"}
+            {lang === "es" ? "Abrir el tablero →" : "Open the board →"}
           </a>
-          <p className="text-ink-faint text-center text-xs">
-            {lang === "es"
-              ? "Se opera en Hyperliquid con USDC. Te guiamos para fondear tu cuenta."
-              : "Trades run on Hyperliquid in USDC. We walk you through funding your account."}
-          </p>
-        </Panel>
-      ) : (
-        <>
-          <Disclosure
-            title={
-              lang === "es"
-                ? "Ajustes avanzados: fija tus propios límites"
-                : "Advanced: set your own limits"
-            }
-            sub={
-              lang === "es"
-                ? "Mercado, tamaño máximo, apalancamiento, pérdida diaria, vigencia"
-                : "Market, max size, leverage, daily loss, how long it lasts"
-            }
+          <a
+            href="/cota/risk"
+            className="text-ink-dim block text-center text-sm underline underline-offset-4"
           >
-            <Panel className="space-y-4">
-              <div>
-                <span className="text-ink-dim font-mono text-xs tracking-[0.14em] uppercase">
-                  {t("market")}
-                </span>
-                {marketsFailed ? (
-                  <p className="text-alert mt-2 text-sm">{t("noMarkets")}</p>
-                ) : markets === null ? (
-                  <p className="text-ink-faint mt-2 text-sm">{t("loading")}</p>
-                ) : (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {markets.map((m) => (
-                      <button
-                        key={m.market}
-                        onClick={() => {
-                          setMarket(m.market);
-                        }}
-                        className={`min-h-12 rounded-2xl border-2 px-4 font-semibold ${
-                          market === m.market
-                            ? "bg-phosphor text-void border-phosphor"
-                            : "border-hull-line text-ink"
-                        }`}
-                      >
-                        {m.market}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <Field
-                label={t("size")}
-                value={maxNotional}
-                onChange={setMaxNotional}
-                step={10}
-                suffix="$"
-              />
-              <Field
-                label={t("leverage")}
-                value={maxLeverage}
-                onChange={setMaxLeverage}
-                step={0.5}
-                min={1}
-                suffix="x"
-              />
-              <Field
-                label={t("loss")}
-                value={maxDailyLoss}
-                onChange={setMaxDailyLoss}
-                step={5}
-                suffix="$"
-              />
-              <Field
-                label={t("trades")}
-                value={maxTrades}
-                onChange={setMaxTrades}
-                step={1}
-              />
-              <Field
-                label={t("duration")}
-                value={days}
-                onChange={setDays}
-                step={1}
-                min={1}
-              />
-            </Panel>
-
-            <Panel className="space-y-3">
-              <h2 className="text-ink-dim font-mono text-xs tracking-[0.14em] uppercase">
-                {t("agreement")}
-              </h2>
-              {ceilings === null ? (
-                <p className="text-alert text-sm">{t("badNumber")}</p>
-              ) : (
-                <ul className="space-y-2.5">
-                  {/* Protective clauses first: what bounds the loss is what the
-                      player is actually protected by, and a limit buried under a
-                      venue name is a disclosure nobody read. */}
-                  {[...lines]
-                    .sort((a, b) => Number(b.protective) - Number(a.protective))
-                    .map((line) => (
-                      <li
-                        key={line.id}
-                        className={`border-l-2 pl-3 text-sm leading-snug ${
-                          line.protective
-                            ? "border-phosphor text-ink"
-                            : "border-hull-line text-ink-dim"
-                        }`}
-                      >
-                        {line[lang]}
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </Panel>
-
-            {error !== null ? (
-              <Note tone="stop" title={t("error")}>
-                {error}
-              </Note>
-            ) : null}
-
-            {maxNotional < MIN_LIVE_NOTIONAL_USD ? (
-              <Note tone="warn">
-                {lang === "es"
-                  ? `En vivo, el tamaño máximo debe ser al menos $${MIN_LIVE_NOTIONAL_USD}. Órdenes más pequeñas no se ejecutan en Perpl.`
-                  : `A live leash needs a max size of at least $${MIN_LIVE_NOTIONAL_USD}. Smaller orders won't fill on Perpl.`}
-              </Note>
-            ) : null}
-            <Button
-              onClick={() => void onSign()}
-              disabled={
-                realMoney !== "open" ||
-                busy ||
-                ceilings === null ||
-                maxNotional < MIN_LIVE_NOTIONAL_USD
-              }
-            >
-              {busy ? t("signing") : t("sign")}
-            </Button>
-          </Disclosure>
-        </>
+            {lang === "es" ? "Ver mi riesgo ahora" : "See my risk right now"}
+          </a>
+        </Panel>
       )}
 
-      {/* Past leashes, folded. Worth keeping — a hunter checking what they
-          authorised, and a judge checking the same, both need it — but it is a
-          record, not a next action, and it was rendering in full on the front
-          of the page under the one button that replaced the need to read it. */}
+      {/* Past Perpl leashes, folded. A record, not a next action. */}
       {auth.status === "signed-in" && (
         <Disclosure
-          title={lang === "es" ? "Tus correas" : "Your leashes"}
+          title={lang === "es" ? "Tus correas en Perpl" : "Your Perpl leashes"}
           sub={
             lang === "es"
-              ? "Lo que has firmado, y lo que cada una permite"
-              : "What you have signed, and what each one allows"
+              ? "Lo que firmaste antes de que Perpl cerrara"
+              : "What you signed before Perpl closed"
           }
         >
-          <LeashHistory
-            lang={lang === "es" ? "es" : "en"}
-            refreshKey={signedDigest}
-          />
+          <LeashHistory lang={lang === "es" ? "es" : "en"} />
         </Disclosure>
       )}
 
