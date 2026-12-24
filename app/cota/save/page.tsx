@@ -15,6 +15,7 @@ import {
   earned,
   explainSaveError,
   formatSaved,
+  formatSavedNearest,
   ledgerKey,
   nextLedger,
   ratePercent,
@@ -420,7 +421,7 @@ function SaveScreen() {
               <Panel className="space-y-2">
                 <p className="text-ink-dim text-xs">{t.saved}</p>
                 <p className="text-ink font-mono text-3xl font-bold">
-                  {s ? formatSaved(s.saved, 4) : "…"}{" "}
+                  {s ? formatSavedNearest(s.saved) : "…"}{" "}
                   <span className="text-ink-dim text-base">{asset}</span>
                 </p>
                 {gain !== null && (

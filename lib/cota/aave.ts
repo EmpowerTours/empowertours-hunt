@@ -61,6 +61,15 @@ export function formatSaved(amount: bigint, places = 2): string {
   return `${whole}.${frac}`;
 }
 
+/**
+ * For the headline only: nearest cent, so a deposit of 5 that Aave records as
+ * 4.999999 reads "5.00". Amounts that get sent still use the exact figure.
+ */
+export function formatSavedNearest(amount: bigint): string {
+  const half = 10n ** BigInt(SAVE_DECIMALS - 2) / 2n;
+  return formatSaved(amount + half);
+}
+
 const ERC20_ABI = [
   {
     name: "balanceOf",

@@ -5,6 +5,7 @@ import {
   AAVE_POOL,
   earned,
   formatSaved,
+  formatSavedNearest,
   isSaveAsset,
   ledgerKey,
   nextLedger,
@@ -34,6 +35,13 @@ describe("rate arithmetic", () => {
     expect(formatSaved(20_004_199n, 4)).toBe("20.0041");
     expect(formatSaved(999_999n)).toBe("0.99");
     expect(formatSaved(5n, 0)).toBe("0");
+  });
+  it("shows the headline to the nearest cent", () => {
+    expect(formatSavedNearest(4_999_999n)).toBe("5.00");
+    expect(formatSavedNearest(9_999_999n)).toBe("10.00");
+    expect(formatSavedNearest(5_004_999n)).toBe("5.00");
+    expect(formatSavedNearest(5_005_000n)).toBe("5.01");
+    expect(formatSavedNearest(0n)).toBe("0.00");
   });
   it("knows its tokens", () => {
     expect(isSaveAsset("AUSD")).toBe(true);
