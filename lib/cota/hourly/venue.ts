@@ -118,3 +118,10 @@ export const orderBook = (coin: string) => info({ type: "l2Book", coin });
 /** The account's most recent fills, any coin (raw). */
 export const recentFills = (wallet: string) =>
   info({ type: "userFills", user: wallet });
+
+/** 5-minute candles for `coin` between two moments (raw; see ./agent.ts parseCandles). */
+export const candles5m = (coin: string, startMs: number, endMs: number) =>
+  info({
+    type: "candleSnapshot",
+    req: { coin, interval: "5m", startTime: startMs, endTime: endMs },
+  });

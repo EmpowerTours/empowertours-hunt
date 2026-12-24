@@ -30,6 +30,17 @@ export const LIMIT = {
   lossChoicesUsd: [5, 10, 25],
 } as const;
 
+/**
+ * The one automatic rule this product signs: $20 of BTC at 2x, one trade at a
+ * time. The player chooses the profit to wait for and nothing else.
+ */
+export const RULE = {
+  notionalUsd: 20,
+  leverage: 2,
+  targetChoicesBps: [20, 30, 50, 100],
+  maxTradesPerDay: LIMIT.maxTradesPerDay,
+} as const;
+
 export type Call = { method: "GET" | "POST"; opens: boolean };
 
 const DIGEST = /^(0x)?[0-9a-fA-F]{64}$/;
@@ -52,6 +63,8 @@ export function classify(method: string, path: string): Call | null {
         "hl/fee/complete",
         "hl/order/payload",
         "hl/order/complete",
+        "hl/auto/payload",
+        "hl/auto/complete",
       ].includes(path)
     )
       return { method, opens: true };
@@ -61,6 +74,8 @@ export function classify(method: string, path: string): Call | null {
         "hl/close/complete",
         "hl/stop/payload",
         "hl/stop/complete",
+        "hl/auto/stop/payload",
+        "hl/auto/stop/complete",
       ].includes(path)
     )
       return { method, opens: false };
@@ -69,7 +84,8 @@ export function classify(method: string, path: string): Call | null {
   if (method === "GET") {
     const [a, b, c, ...rest] = path.split("/");
     if (rest.length > 0 || a !== "hl") return null;
-    if (b === "status" && c && DIGEST.test(c)) return { method, opens: false };
+    if ((b === "status" || b === "auto") && c && DIGEST.test(c))
+      return { method, opens: false };
     if (b === "account" && c && ADDRESS.test(c))
       return { method, opens: false };
     return null;
@@ -147,6 +163,27 @@ export function shapeBody(
         : {}),
     };
   }
+  if (path === "hl/auto/payload") {
+    const bps = b.target_bps;
+    if (
+      typeof bps !== "number" ||
+      !(RULE.targetChoicesBps as readonly number[]).includes(bps)
+    )
+      throw new BadRequest("target_bps is not one of the choices");
+    if (!Number.isInteger(b.not_after) || (b.not_after as number) <= 0)
+      throw new BadRequest("not_after is a time in seconds");
+    // The size, the leverage and the daily count are ours to set.
+    return {
+      digest: b.digest,
+      notional_usd: RULE.notionalUsd,
+      leverage: RULE.leverage,
+      target_bps: bps,
+      max_trades_per_day: RULE.maxTradesPerDay,
+      not_after: b.not_after,
+    };
+  }
+  if (path === "hl/auto/stop/payload")
+    return { digest: b.digest, release: b.release === true };
   return b;
 }
 
