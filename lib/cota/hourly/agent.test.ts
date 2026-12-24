@@ -75,6 +75,7 @@ describe("summarise", () => {
       trade({ sold: { at: 2, price: 100_600, net_usd: null } }),
     ]);
     expect(s).toMatchObject({ keptUsd: 0, sold: 1, open: null });
+    expect(s.feesUsd).toBeCloseTo(0.013, 9);
   });
 });
 

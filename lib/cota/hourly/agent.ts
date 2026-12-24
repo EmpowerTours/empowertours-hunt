@@ -99,7 +99,11 @@ export function summarise(trades: AgentTrade[]): Summary {
       continue;
     }
     sold += 1;
-    if (t.sold.net_usd === null) continue;
+    if (t.sold.net_usd === null) {
+      // The sale's result is not in yet; the buy's fee is already known.
+      feesUsd += t.open_fee_usd;
+      continue;
+    }
     keptUsd += t.sold.net_usd;
     feesUsd += (t.sold.price - t.price) * t.size - t.sold.net_usd;
   }

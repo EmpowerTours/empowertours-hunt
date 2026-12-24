@@ -41,6 +41,10 @@ export const RULE = {
   maxTradesPerDay: LIMIT.maxTradesPerDay,
 } as const;
 
+/** Asks Mandate for the signed-in wallet's own limit; see `minePath`. */
+export const MINE = "hl/mine";
+export const minePath = (wallet: string) => `hl/latest/${wallet}`;
+
 export type Call = { method: "GET" | "POST"; opens: boolean };
 
 const DIGEST = /^(0x)?[0-9a-fA-F]{64}$/;
@@ -82,6 +86,8 @@ export function classify(method: string, path: string): Call | null {
     return null;
   }
   if (method === "GET") {
+    // The caller's own limit: the route fills in the wallet from the session.
+    if (path === MINE) return { method, opens: false };
     const [a, b, c, ...rest] = path.split("/");
     if (rest.length > 0 || a !== "hl") return null;
     if ((b === "status" || b === "auto") && c && DIGEST.test(c))

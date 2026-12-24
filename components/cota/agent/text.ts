@@ -22,8 +22,7 @@ export const TEXT = {
     theRule: "The rule",
     s1a: "Each hour, buy ",
     s1b: " of ",
-    s2a: "Sell when it is up ",
-    s2b: " after fees.",
+    s2a: "Sell when BTC is up ",
     s3a: "If it is down, ",
     keepHolding: "keep holding",
     sellWhenUp: "Sell when it is up",
@@ -41,6 +40,13 @@ export const TEXT = {
     replayNote:
       "Past prices, not a promise. A trade that is down can stay open for days.",
     replayWait: "Reading the last day of prices…",
+    replayFailed:
+      "Could not read the last day of prices. Signing waits until it can.",
+    unreachable: "The trading service did not answer. This page keeps trying.",
+    leftTitle: "A trade from the agent is still open",
+    leftReleased: "not by itself",
+    leftSell: (net: string) => `Sell it now and take ${net}`,
+    notFilled: "The exchange did not fill the sale. Try again.",
     sellsAbove: (pct: string) =>
       `A sale goes out only when it is sure to clear your target, so BTC has to be about ${pct} above the buy.`,
     signStart: "Sign and start",
@@ -108,7 +114,7 @@ export const TEXT = {
     sellBody: (net: string, usd: string) =>
       `You take ${net} after fees and the ${usd} is free again.`,
     mineTitle: "Leave it to me",
-    mineBody: "Nothing sells by itself. You close it from the board.",
+    mineBody: "Nothing sells by itself. You sell it from this page.",
     stopsBuying: "Stops buying",
     rightNow: "now",
     signedLimit: "Your signed limit",
@@ -121,7 +127,7 @@ export const TEXT = {
     offFlat: "Turn it off",
     leaveOn: "Leave it on",
     sellFailed:
-      "The agent is off, but the exchange did not fill the sale. Sell it from the board.",
+      "The agent is off, but the exchange did not fill the sale. Sell it below.",
   },
   es: {
     board: "Tablero",
@@ -141,8 +147,7 @@ export const TEXT = {
     theRule: "La regla",
     s1a: "Cada hora, compra ",
     s1b: " de ",
-    s2a: "Vende cuando suba ",
-    s2b: " después de comisiones.",
+    s2a: "Vende cuando BTC suba ",
     s3a: "Si baja, ",
     keepHolding: "sigue esperando",
     sellWhenUp: "Vende cuando suba",
@@ -160,6 +165,14 @@ export const TEXT = {
     replayNote:
       "Precios pasados, no una promesa. Una operación en baja puede seguir abierta por días.",
     replayWait: "Leyendo los precios del último día…",
+    replayFailed:
+      "No se pudieron leer los precios del último día. La firma espera hasta que se pueda.",
+    unreachable:
+      "El servicio de operaciones no respondió. Esta página sigue intentando.",
+    leftTitle: "Una operación del agente sigue abierta",
+    leftReleased: "no se vende sola",
+    leftSell: (net: string) => `Venderla ahora y quedarte con ${net}`,
+    notFilled: "El exchange no completó la venta. Intenta de nuevo.",
     sellsAbove: (pct: string) =>
       `La venta sale solo cuando es seguro que supera tu meta, así que BTC tiene que estar cerca de ${pct} arriba de la compra.`,
     signStart: "Firmar y empezar",
@@ -225,7 +238,7 @@ export const TEXT = {
     sellBody: (net: string, usd: string) =>
       `Te quedas con ${net} después de comisiones y los ${usd} quedan libres.`,
     mineTitle: "Déjamela a mí",
-    mineBody: "Nada se vende solo. Tú la cierras desde el tablero.",
+    mineBody: "Nada se vende solo. Tú la vendes desde esta página.",
     stopsBuying: "Deja de comprar",
     rightNow: "ahora",
     signedLimit: "Tu límite firmado",
@@ -238,7 +251,7 @@ export const TEXT = {
     offFlat: "Apagarlo",
     leaveOn: "Dejarlo activo",
     sellFailed:
-      "El agente está apagado, pero el exchange no completó la venta. Véndela desde el tablero.",
+      "El agente está apagado, pero el exchange no completó la venta. Véndela abajo.",
   },
 } as const;
 

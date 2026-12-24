@@ -260,6 +260,9 @@ export function stopTrading(digest: string): Promise<void> {
 
 export const getAgent = (digest: string) =>
   get<AgentStatus>(mandate(`hl/auto/${digest}`));
+/** The signed-in wallet's own usable limit, wherever it was signed. */
+export const getMine = () =>
+  get<{ digest: string; not_after: number }>(mandate("hl/mine"));
 export const getReplay = (bps: number) =>
   get<Replay>(`/api/cota/hourly/agent/replay?bps=${bps}`);
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { BadRequest, classify, LIMIT, mandateUrl, shapeBody } from "./mandate";
+import {
+  BadRequest,
+  classify,
+  LIMIT,
+  mandateUrl,
+  MINE,
+  minePath,
+  shapeBody,
+} from "./mandate";
 
 const ME = "0xf2b34F91F67C267f750A2780e71e3733CBe5587A";
 const D = "ab".repeat(32);
@@ -177,6 +185,10 @@ describe("shapeBody", () => {
     expect(classify("POST", "hl/auto/stop/complete")?.opens).toBe(false);
     expect(classify("GET", `hl/auto/${D}`)?.opens).toBe(false);
     expect(classify("GET", "hl/auto/nope")).toBeNull();
+    // A caller cannot name a wallet: only its own, filled in by the route.
+    expect(classify("GET", MINE)?.opens).toBe(false);
+    expect(classify("GET", `hl/latest/${ME}`)).toBeNull();
+    expect(minePath(ME)).toBe(`hl/latest/${ME}`);
   });
   it("passes an order's own fields and nothing else", () => {
     expect(

@@ -7,6 +7,8 @@ import {
   classify,
   forward,
   mandateUrl,
+  MINE,
+  minePath,
   shapeBody,
 } from "@/lib/cota/hourly/mandate";
 
@@ -57,7 +59,12 @@ async function handle(
       }
       body = shapeBody(path, raw, player.walletAddress);
     }
-    const out = await forward(base, call.method, path, body);
+    const out = await forward(
+      base,
+      call.method,
+      path === MINE ? minePath(player.walletAddress) : path,
+      body,
+    );
     return json(out.body, out.status);
   } catch (err) {
     if (err instanceof AuthError) return json({ error: "sign in first" }, 401);

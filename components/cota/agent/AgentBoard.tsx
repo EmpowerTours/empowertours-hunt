@@ -17,10 +17,12 @@ import {
   ApiError,
   getAccess,
   getAgent,
+  getMine,
   getMarket,
   getReplay,
   getStatus,
   load,
+  sellNow,
   startAgent,
   stopAgent,
   type Access,
@@ -77,21 +79,50 @@ function explain(err: unknown): string {
   return explainPasskeyError(err);
 }
 
-/** Poll `read` every `everyMs` while `on`, keeping the last good answer. */
+interface Polled<T> {
+  value: T | null;
+  /** True when nothing has been read yet and the last try failed. */
+  failed: boolean;
+}
+
+/**
+ * Poll `read` every `everyMs` while `on`, keeping the last good answer. An
+ * answer belongs to the reader that asked for it: a new `read` starts from
+ * nothing, and an answer that arrives after a newer one is dropped.
+ */
 function usePolled<T>(
   read: () => Promise<T>,
   everyMs: number,
   on: boolean,
   bump = 0,
-): T | null {
-  const [value, setValue] = useState<T | null>(null);
+): Polled<T> {
+  const [state, setState] = useState<{
+    read: (() => Promise<T>) | null;
+    value: T | null;
+    failed: boolean;
+  }>({ read: null, value: null, failed: false });
   useEffect(() => {
     if (!on) return;
     let alive = true;
-    const tick = () =>
+    let asked = 0;
+    let shown = 0;
+    const tick = () => {
+      const mine = ++asked;
       read()
-        .then((v) => alive && setValue(v))
-        .catch(() => {});
+        .then((value) => {
+          if (!alive || mine < shown) return;
+          shown = mine;
+          setState({ read, value, failed: false });
+        })
+        .catch(() => {
+          if (!alive || mine < shown) return;
+          setState((s) =>
+            s.read === read && s.value !== null
+              ? s
+              : { read, value: null, failed: true },
+          );
+        });
+    };
     tick();
     const id = window.setInterval(tick, everyMs);
     return () => {
@@ -99,7 +130,9 @@ function usePolled<T>(
       window.clearInterval(id);
     };
   }, [read, everyMs, on, bump]);
-  return on ? value : null;
+  return on && state.read === read
+    ? { value: state.value, failed: state.failed }
+    : { value: null, failed: false };
 }
 
 function useNow(everyMs = 1000): number {
@@ -195,7 +228,11 @@ function Rule({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const readReplay = useCallback(() => getReplay(bps), [bps]);
-  const replay = usePolled(readReplay, 120_000, true);
+  const { value: replay, failed: replayFailed } = usePolled(
+    readReplay,
+    120_000,
+    true,
+  );
 
   const endsS = status ? status.mandate.not_after - END_MARGIN_S : null;
   const gone =
@@ -230,8 +267,7 @@ function Rule({
           <span className={css.fixed}>BTC</span>.
           <br />
           {t.s2a}
-          <span className={css.pick}>{pct(bps)}</span>
-          {t.s2b}
+          <span className={css.pick}>{pct(bps)}</span>.
           <br />
           {t.s3a}
           <span className={css.fixed}>{t.keepHolding}</span>.
@@ -286,7 +322,9 @@ function Rule({
             <div className={css.note}>{t.replayNote}</div>
           </>
         ) : (
-          <div className={css.note}>{t.replayWait}</div>
+          <div className={css.note}>
+            {replayFailed ? t.replayFailed : t.replayWait}
+          </div>
         )}
       </div>
       <div className={css.note}>{t.sellsAbove(needed)}</div>
@@ -301,7 +339,7 @@ function Rule({
       <button
         type="button"
         className={css.cta}
-        disabled={busy || gone || !endsS}
+        disabled={busy || gone || !endsS || !replay}
         onClick={start}
         data-testid="agent-start"
       >
@@ -377,7 +415,7 @@ interface Line {
   cls?: string;
 }
 
-function lines(t: Words, agent: AgentStatus, holding: boolean): Line[] {
+function lines(t: Words, agent: AgentStatus, belowSale: boolean): Line[] {
   const out: Line[] = [];
   for (const e of agent.events) {
     if (e.what === "bought" && e.price && e.size)
@@ -401,7 +439,7 @@ function lines(t: Words, agent: AgentStatus, holding: boolean): Line[] {
         cls: css.good,
       });
   out.sort((a, b) => b.at - a.at);
-  if (holding) out.unshift({ at: agent.now, text: t.evHeld, cls: css.quiet });
+  if (belowSale) out.unshift({ at: agent.now, text: t.evHeld, cls: css.quiet });
   return out.slice(0, 5);
 }
 
@@ -429,7 +467,7 @@ function Now({
     ? sellsAt(open.target_price ?? breakEvenPrice(open.price))
     : null;
   const short = sale !== null && btc !== null ? sale - btc : null;
-  const feed = lines(t, agent, open !== null);
+  const feed = lines(t, agent, short !== null && short > 0);
 
   return (
     <>
@@ -632,7 +670,7 @@ function Off({
   agent: AgentStatus;
   status: Status | null;
   btc: number | null;
-  onDone: () => void;
+  onDone: (notice: string | null) => void;
   onBack: () => void;
 }) {
   const open = summarise(agent.trades).open;
@@ -653,10 +691,7 @@ function Off({
       release: open !== null && choice === "mine",
       sellOrderId: open !== null && choice === "sell" ? open.id : undefined,
     })
-      .then((sold) => {
-        if (!sold) setError(t.sellFailed);
-        else onDone();
-      })
+      .then((sold) => onDone(sold ? null : t.sellFailed))
       .catch((e: unknown) => setError(explain(e)))
       .finally(() => setBusy(false));
   };
@@ -745,6 +780,67 @@ function Off({
   );
 }
 
+// ------------------------------------------------------------------ a trade left open after turning off
+
+function Leftover({
+  t,
+  digest,
+  trade,
+  btc,
+  onSold,
+}: {
+  t: Words;
+  digest: string;
+  trade: AgentTrade;
+  btc: number | null;
+  onSold: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const net = btc === null ? null : ifSoldNow(trade, btc);
+  const sell = () => {
+    setBusy(true);
+    setError(null);
+    sellNow(digest, trade.id)
+      .then((ok) => (ok ? onSold() : setError(t.notFilled)))
+      .catch((e: unknown) => setError(explain(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className={`${css.card} ${css.cardHot}`} data-testid="agent-leftover">
+      <div className={css.cardTitle}>{t.leftTitle}</div>
+      <Row k={t.boughtAt} v={price(trade.price)} />
+      <Row
+        k={t.sellsItselfAt}
+        v={
+          trade.released
+            ? t.leftReleased
+            : price(sellsAt(trade.target_price ?? breakEvenPrice(trade.price)))
+        }
+      />
+      <Row
+        k={t.ifSoldNow}
+        v={net === null ? "…" : signed(net)}
+        cls={net === null ? "" : tone(net)}
+      />
+      {error && (
+        <div className={css.error} role="alert">
+          {error}
+        </div>
+      )}
+      <button
+        type="button"
+        className={css.ghost}
+        disabled={busy || net === null}
+        onClick={sell}
+        data-testid="agent-leftover-sell"
+      >
+        {busy ? t.signing : t.leftSell(net === null ? "" : signed(net))}
+      </button>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ the page
 
 export function AgentBoard({ back }: { back: React.ReactNode }) {
@@ -774,16 +870,32 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
   }>({ wallet: null });
   if (wallet && store.wallet !== wallet)
     setStore({ wallet, digest: load(wallet).digest });
-  const digest = store.wallet === wallet ? store.digest : undefined;
+  const remembered = store.wallet === wallet ? store.digest : undefined;
+  // Another phone, or cleared storage: ask Mandate which limit this wallet
+  // has, so an agent started elsewhere can still be seen and turned off here.
+  const readMine = useCallback(() => getMine(), []);
+  const mine = usePolled(readMine, 60_000, Boolean(wallet) && !remembered);
+  const digest = remembered ?? mine.value?.digest;
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [view, setView] = useState<"main" | "record" | "off">("main");
   const [bump, setBump] = useState(0);
   const readStatus = useCallback(() => getStatus(digest ?? ""), [digest]);
-  const status = usePolled(readStatus, 15_000, Boolean(digest), bump);
+  const { value: status } = usePolled(
+    readStatus,
+    15_000,
+    Boolean(digest),
+    bump,
+  );
   const readAgent = useCallback(() => getAgent(digest ?? ""), [digest]);
-  const agent = usePolled(readAgent, 10_000, Boolean(digest), bump);
+  const { value: agent, failed: agentFailed } = usePolled(
+    readAgent,
+    10_000,
+    Boolean(digest),
+    bump,
+  );
   const readMarket = useCallback(() => getMarket(), []);
-  const market = usePolled(readMarket, 5_000, Boolean(wallet));
+  const { value: market } = usePolled(readMarket, 5_000, Boolean(wallet));
   const btc = market?.btc ?? null;
 
   if (auth.status === "loading" || (signedIn && access === null))
@@ -834,9 +946,10 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
             agent={agent}
             status={status}
             btc={btc}
-            onDone={() => {
+            onDone={(n) => {
+              setNotice(n);
               setView("main");
-              setBump((n) => n + 1);
+              setBump((b) => b + 1);
             }}
             onBack={() => setView("main")}
           />
@@ -865,6 +978,9 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       </Frame>
     );
 
+  if (!digest && !remembered && mine.value === null && !mine.failed)
+    return <Frame back={back}>{null}</Frame>;
+
   if (!digest)
     return (
       <Frame back={back}>
@@ -876,7 +992,19 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       </Frame>
     );
 
-  if (agent === null) return <Frame back={back}>{null}</Frame>;
+  if (agent === null)
+    return (
+      <Frame back={back}>
+        {agentFailed && (
+          <>
+            <Head t={t} title={t.ruleTitle} sub={t.ruleSub} />
+            <div className={css.error} role="alert">
+              {t.unreachable}
+            </div>
+          </>
+        )}
+      </Frame>
+    );
 
   if (view === "record" && agent.rule)
     return (
@@ -893,8 +1021,26 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       </Frame>
     );
 
+  const left = summarise(agent.trades).open;
   return (
     <Frame back={back}>
+      {notice && (
+        <div className={css.error} role="alert">
+          {notice}
+        </div>
+      )}
+      {left && (
+        <Leftover
+          t={t}
+          digest={digest}
+          trade={left}
+          btc={btc}
+          onSold={() => {
+            setNotice(null);
+            setBump((b) => b + 1);
+          }}
+        />
+      )}
       <Rule
         t={t}
         lang={lang}
