@@ -12,6 +12,7 @@ import type { FundQuote, Origin } from "./fund";
 import type { TradeResult } from "./venue";
 
 import type { Risk } from "./risk";
+import type { AgentStatus, Replay } from "./agent";
 
 export class ApiError extends Error {
   constructor(
@@ -252,6 +253,69 @@ export function stopTrading(digest: string): Promise<void> {
       attempt: p.attempt,
       signature: await sign(account, p.typed_data),
     });
+  });
+}
+
+// ------------------------------------------------------------------ the agent
+
+export const getAgent = (digest: string) =>
+  get<AgentStatus>(mandate(`hl/auto/${digest}`));
+/** The signed-in wallet's own usable limit, wherever it was signed. */
+export const getMine = () =>
+  get<{ digest: string; not_after: number }>(mandate("hl/mine"));
+export const getReplay = (bps: number) =>
+  get<Replay>(`/api/cota/hourly/agent/replay?bps=${bps}`);
+
+/** Sign the rule that lets the agent trade inside the limit. */
+export function startAgent(o: {
+  digest: string;
+  targetBps: number;
+  notAfterS: number;
+}): Promise<void> {
+  return withPasskey(async (account) => {
+    const p = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/auto/payload"),
+      { digest: o.digest, target_bps: o.targetBps, not_after: o.notAfterS },
+    );
+    await post(mandate("hl/auto/complete"), {
+      digest: o.digest,
+      attempt: p.attempt,
+      signature: await sign(account, p.typed_data),
+    });
+  });
+}
+
+/**
+ * Turn the agent off. `release` leaves its open trade to the player;
+ * `sellOrderId` sells that trade now, under the same passkey prompt.
+ * Resolves false only when a requested sale did not fill.
+ */
+export function stopAgent(o: {
+  digest: string;
+  release?: boolean;
+  sellOrderId?: string;
+}): Promise<boolean> {
+  return withPasskey(async (account) => {
+    const p = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/auto/stop/payload"),
+      { digest: o.digest, release: o.release === true },
+    );
+    await post(mandate("hl/auto/stop/complete"), {
+      digest: o.digest,
+      attempt: p.attempt,
+      signature: await sign(account, p.typed_data),
+    });
+    if (!o.sellOrderId) return true;
+    const c = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/close/payload"),
+      { digest: o.digest, order: o.sellOrderId },
+    );
+    const out = await post<{ ok: boolean }>(mandate("hl/close/complete"), {
+      digest: o.digest,
+      attempt: c.attempt,
+      signature: await sign(account, c.typed_data),
+    });
+    return out.ok;
   });
 }
 
