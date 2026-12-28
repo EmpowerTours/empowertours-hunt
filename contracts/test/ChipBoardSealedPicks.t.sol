@@ -9,6 +9,7 @@ contract ChipBoardSealedPicksTest is Test {
     address sealer = makeAddr("sealer");
 
     function setUp() public {
+        vm.warp(1_800_000_000); // realistic chain time: round ids are block.timestamp / 20
         sp = new ChipBoardSealedPicks(sealer);
     }
 
@@ -83,5 +84,78 @@ contract ChipBoardSealedPicksTest is Test {
         assertEq(sp.head(), h);
         assertEq(sp.sealedCount(), n);
         assertEq(sp.lastRound(), round);
+    }
+
+    // ---- sp-002 regressions ----
+
+    uint64 constant NOW_ROUND = 1_800_000_000 / 20;
+
+    function test_RejectsMaxRound() public {
+        vm.prank(sealer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChipBoardSealedPicks.RoundTooFarAhead.selector, type(uint64).max, uint256(NOW_ROUND) + 180
+            )
+        );
+        sp.seal(type(uint64).max, keccak256("a"), 1, 1);
+        assertEq(sp.lastRound(), 0);
+    }
+
+    function test_RejectsMillisecondTimestampAsRound() public {
+        vm.prank(sealer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChipBoardSealedPicks.RoundTooFarAhead.selector, uint64(1_800_000_000_000), uint256(NOW_ROUND) + 180
+            )
+        );
+        sp.seal(1_800_000_000_000, keccak256("a"), 1, 1);
+    }
+
+    /// The bound is inclusive, and a rejected seal leaves the log usable for real rounds.
+    function test_BoundIsInclusiveAndLogStaysUsable() public {
+        vm.startPrank(sealer);
+        sp.seal(NOW_ROUND + 180, keccak256("a"), 1, 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChipBoardSealedPicks.RoundTooFarAhead.selector, NOW_ROUND + 181, uint256(NOW_ROUND) + 180
+            )
+        );
+        sp.seal(NOW_ROUND + 181, keccak256("b"), 1, 1);
+        vm.warp(1_800_000_020);
+        sp.seal(NOW_ROUND + 181, keccak256("b"), 1, 1); // accepted once time catches up
+        vm.stopPrank();
+        assertEq(sp.sealedCount(), 2);
+    }
+
+    /// A bad far-future id after normal seals does not brick later rounds.
+    function test_FarFutureIdDoesNotBrickLog() public {
+        vm.startPrank(sealer);
+        sp.seal(NOW_ROUND, keccak256("a"), 1, 1);
+        vm.expectRevert();
+        sp.seal(NOW_ROUND + 1_000_000_000, keccak256("b"), 1, 1);
+        vm.warp(block.timestamp + 20);
+        sp.seal(NOW_ROUND + 1, keccak256("c"), 1, 1);
+        vm.stopPrank();
+        assertEq(sp.lastRound(), NOW_ROUND + 1);
+    }
+
+    /// Revert precedence is unchanged: ordering is checked before the new bound.
+    function test_OrderingErrorTakesPrecedenceOverBound() public {
+        vm.startPrank(sealer);
+        sp.seal(NOW_ROUND, keccak256("a"), 1, 1);
+        vm.expectRevert(abi.encodeWithSelector(ChipBoardSealedPicks.RoundNotAfterLast.selector, NOW_ROUND, NOW_ROUND));
+        sp.seal(NOW_ROUND, keccak256("b"), 1, 1);
+        vm.stopPrank();
+    }
+
+    /// Late seals and long gaps (idle periods with no players) are still accepted.
+    function testFuzz_LateOrGappedSealAccepted(uint32 lateRounds, uint32 gap) public {
+        vm.prank(sealer);
+        sp.seal(NOW_ROUND, keccak256("a"), 1, 1);
+        uint256 wait = (uint256(gap) % 5_000_000) * 20 + (uint256(lateRounds) % 100_000) * 20;
+        vm.warp(block.timestamp + wait + 20);
+        vm.prank(sealer);
+        sp.seal(NOW_ROUND + 1 + uint64(gap) % 5_000_000, keccak256("b"), 1, 1);
+        assertEq(sp.sealedCount(), 2);
     }
 }
