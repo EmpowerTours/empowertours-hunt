@@ -39,6 +39,13 @@ contract ChipBoardSealedPicks {
     error NotSealer();
     error EmptyRoot();
     error RoundNotAfterLast(uint64 round, uint64 lastRound);
+    error RoundTooFarAhead(uint64 round, uint256 maxRound);
+
+    /// @notice Seconds per round: round k opens at k * 20 s (UTC epoch).
+    uint256 public constant ROUND_PERIOD = 20;
+    /// @notice How many rounds ahead of block.timestamp / 20 a seal may be (1 hour). Covers
+    ///         clock skew between the server and the chain.
+    uint64 public constant MAX_SKEW = 180;
 
     constructor(address sealer_) {
         if (sealer_ == address(0)) revert ZeroAddress();
@@ -54,6 +61,9 @@ contract ChipBoardSealedPicks {
         if (msg.sender != sealer) revert NotSealer();
         if (picksRoot == bytes32(0)) revert EmptyRoot();
         if (round <= lastRound) revert RoundNotAfterLast(round, lastRound);
+        // A far-future or mistyped round id would block every later round for good.
+        uint256 maxRound = block.timestamp / ROUND_PERIOD + MAX_SKEW;
+        if (round > maxRound) revert RoundTooFarAhead(round, maxRound);
         lastRound = round;
         unchecked {
             sealedCount++; // one per transaction: cannot reach 2^64
