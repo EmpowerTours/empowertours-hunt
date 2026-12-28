@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { BadRequest, classify, LIMIT, mandateUrl, shapeBody } from "./mandate";
+import {
+  BadRequest,
+  classify,
+  LIMIT,
+  mandateUrl,
+  MINE,
+  minePath,
+  shapeBody,
+} from "./mandate";
 
 const ME = "0xf2b34F91F67C267f750A2780e71e3733CBe5587A";
 const D = "ab".repeat(32);
@@ -119,6 +127,68 @@ describe("shapeBody", () => {
     expect(() => shapeBody("sign", { signature: "0x" }, ME)).toThrow(
       BadRequest,
     );
+  });
+  it("fixes every term of the automatic rule but the profit target", () => {
+    expect(
+      shapeBody(
+        "hl/auto/payload",
+        {
+          digest: D,
+          target_bps: 30,
+          not_after: 1_800_000_000,
+          notional_usd: 5000,
+          leverage: 40,
+          max_trades_per_day: 99,
+        },
+        ME,
+      ),
+    ).toEqual({
+      digest: D,
+      notional_usd: 20,
+      leverage: 2,
+      target_bps: 30,
+      max_trades_per_day: 6,
+      not_after: 1_800_000_000,
+    });
+    for (const bad of [5, 31, "30", null])
+      expect(() =>
+        shapeBody(
+          "hl/auto/payload",
+          { digest: D, target_bps: bad, not_after: 1_800_000_000 },
+          ME,
+        ),
+      ).toThrow(BadRequest);
+    for (const bad of [0, 1.5, "1800000000", undefined])
+      expect(() =>
+        shapeBody(
+          "hl/auto/payload",
+          { digest: D, target_bps: 30, not_after: bad },
+          ME,
+        ),
+      ).toThrow(BadRequest);
+  });
+  it("turning the rule off releases the trade only when asked to", () => {
+    expect(
+      shapeBody("hl/auto/stop/payload", { digest: D, release: "yes" }, ME),
+    ).toEqual({ digest: D, release: false });
+    expect(
+      shapeBody("hl/auto/stop/payload", { digest: D, release: true }, ME),
+    ).toEqual({ digest: D, release: true });
+  });
+  it("starting the rule is gated like a trade; reading and stopping it are not", () => {
+    expect(classify("POST", "hl/auto/payload")).toEqual({
+      method: "POST",
+      opens: true,
+    });
+    expect(classify("POST", "hl/auto/complete")?.opens).toBe(true);
+    expect(classify("POST", "hl/auto/stop/payload")?.opens).toBe(false);
+    expect(classify("POST", "hl/auto/stop/complete")?.opens).toBe(false);
+    expect(classify("GET", `hl/auto/${D}`)?.opens).toBe(false);
+    expect(classify("GET", "hl/auto/nope")).toBeNull();
+    // A caller cannot name a wallet: only its own, filled in by the route.
+    expect(classify("GET", MINE)?.opens).toBe(false);
+    expect(classify("GET", `hl/latest/${ME}`)).toBeNull();
+    expect(minePath(ME)).toBe(`hl/latest/${ME}`);
   });
   it("passes an order's own fields and nothing else", () => {
     expect(

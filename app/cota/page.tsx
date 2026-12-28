@@ -290,6 +290,12 @@ export default function CotaPage() {
           >
             {lang === "es" ? "Ver mi riesgo ahora" : "See my risk right now"}
           </a>
+          <a
+            href="/cota/agent"
+            className="text-ink-dim block text-center text-sm underline underline-offset-4"
+          >
+            {lang === "es" ? "Dejar que opere por mí" : "Let it trade for me"}
+          </a>
         </Panel>
       )}
 

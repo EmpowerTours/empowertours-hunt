@@ -15,6 +15,7 @@ import {
   earned,
   explainSaveError,
   formatSaved,
+  formatSavedNearest,
   ledgerKey,
   nextLedger,
   ratePercent,
@@ -278,8 +279,18 @@ function SaveScreen() {
   const s = data && data.asset === asset ? data.s : null;
   const shown: View = view ?? "save";
   const busy = phase === "busy";
-  const parsed = parseAusd(amount);
   const limit = s ? (shown === "save" ? s.wallet : s.saved) : 0n;
+  const typed = parseAusd(amount);
+  // The saved headline is rounded to the cent, so "5.00" can be a hair more
+  // than is there (4.999999). Taking out within a cent of everything means
+  // everything.
+  const parsed =
+    shown !== "save" &&
+    typed !== null &&
+    typed > limit &&
+    typed - limit < 10_000n
+      ? limit
+      : typed;
   const amountOk = parsed !== null && parsed > 0n && parsed <= limit;
 
   const pick = (next: SaveAsset) => {
@@ -420,7 +431,7 @@ function SaveScreen() {
               <Panel className="space-y-2">
                 <p className="text-ink-dim text-xs">{t.saved}</p>
                 <p className="text-ink font-mono text-3xl font-bold">
-                  {s ? formatSaved(s.saved, 4) : "…"}{" "}
+                  {s ? formatSavedNearest(s.saved) : "…"}{" "}
                   <span className="text-ink-dim text-base">{asset}</span>
                 </p>
                 {gain !== null && (
