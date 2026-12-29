@@ -7,6 +7,7 @@ import { useAuthSlot } from "@/app/providers";
 import { LanguageSwitch } from "@/components/hunt/LanguageSwitch";
 import { Disclosure, Panel } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/auth/SignInPrompt";
+import { LimitNotice } from "@/components/cota/hourly/LimitNotice";
 
 // ---------------------------------------------------------------------------
 // The Cota hub.
@@ -277,6 +278,9 @@ export default function CotaPage() {
               ? "Fondea con USDC, firma tus límites una vez con tu passkey, y cada jugada es una operación real de BTC. Ninguna operación puede pasar de lo que firmaste."
               : "Fund with USDC, sign your limits once with your passkey, and each pick is one real BTC trade. No trade can go past what you signed."}
           </p>
+          {auth.walletAddress && (
+            <LimitNotice wallet={auth.walletAddress} lang={lang} />
+          )}
           <a
             href="/cota/trade"
             className="bg-phosphor text-void flex min-h-14 w-full items-center justify-center rounded-2xl px-5 text-lg font-semibold"

@@ -11,6 +11,7 @@ import type { Side } from "./round";
 import type { FundQuote, Origin } from "./fund";
 import type { TradeResult } from "./venue";
 
+import { limitOver, limitState } from "./limit";
 import type { Risk } from "./risk";
 import type { AgentStatus, Replay } from "./agent";
 
@@ -263,6 +264,19 @@ export const getAgent = (digest: string) =>
 /** The signed-in wallet's own usable limit, wherever it was signed. */
 export const getMine = () =>
   get<{ digest: string; not_after: number }>(mandate("hl/mine"));
+/**
+ * Once the limit this phone remembers is over: a usable one the same wallet
+ * signed on another phone, or null. Mandate's answer alone is not enough, since
+ * it also names a limit whose signing broke off before its key was approved.
+ */
+export async function getNewerLimit(over: string): Promise<string | null> {
+  const mine = await getMine().catch(() => null);
+  if (!mine || mine.digest === over) return null;
+  const status = await getStatus(mine.digest).catch(() => null);
+  return status && !limitOver(limitState(status, Date.now()))
+    ? mine.digest
+    : null;
+}
 export const getReplay = (bps: number) =>
   get<Replay>(`/api/cota/hourly/agent/replay?bps=${bps}`);
 
