@@ -62,6 +62,15 @@ const clock = (ms: number) =>
     minute: "2-digit",
     hour12: false,
   });
+// The daily buy limit resets at midnight UTC; show the next reset in local time.
+const resetTime = (now: number, lang: Lang) => {
+  const next = new Date((Math.floor(now / 86_400_000) + 1) * 86_400_000);
+  return next.toLocaleTimeString(lang === "es" ? "es-MX" : "en-US", {
+    hour: "numeric",
+    ...(next.getMinutes() !== 0 ? { minute: "2-digit" } : {}),
+    hour12: true,
+  });
+};
 const span = (ms: number) => {
   const m = Math.max(0, Math.floor(ms / 60_000));
   if (m >= 48 * 60) return `${Math.floor(m / 1440)} d`;
@@ -445,6 +454,7 @@ function lines(t: Words, agent: AgentStatus, belowSale: boolean): Line[] {
 
 function Now({
   t,
+  lang,
   agent,
   btc,
   now,
@@ -452,6 +462,7 @@ function Now({
   onOff,
 }: {
   t: Words;
+  lang: Lang;
   agent: AgentStatus;
   btc: number | null;
   now: number;
@@ -489,7 +500,7 @@ function Now({
           t={t}
           title={t.waiting}
           sub={
-            today >= max ? t.usedUp : t.nextBuy(clock(agent.next_buy_at * 1000))
+            today >= max ? t.usedUp(resetTime(now, lang)) : t.nextBuy(clock(agent.next_buy_at * 1000))
           }
           on
         />
@@ -516,7 +527,10 @@ function Now({
             <Row k={t.nextBuyRow} v={clock(agent.next_buy_at * 1000)} />
           </>
         )}
-        <Row k={t.tradesToday} v={`${today} ${t.of} ${max}`} />
+        <Row
+          k={t.tradesToday(resetTime(now, lang))}
+          v={`${today} ${t.of} ${max}`}
+        />
       </div>
       <div className={css.card} data-testid="agent-feed">
         <div className={css.cardTitle}>{t.whatItDid}</div>
@@ -959,6 +973,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       <Frame back={back}>
         <Now
           t={t}
+          lang={lang}
           agent={agent}
           btc={btc}
           now={now}
