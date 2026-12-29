@@ -80,6 +80,8 @@ export function classify(method: string, path: string): Call | null {
         "hl/stop/complete",
         "hl/auto/stop/payload",
         "hl/auto/stop/complete",
+        "hl/take/payload",
+        "hl/take/complete",
       ].includes(path)
     )
       return { method, opens: false };
@@ -188,6 +190,7 @@ export function shapeBody(
       not_after: b.not_after,
     };
   }
+  if (path === "hl/take/payload") return { digest: b.digest, order: b.order };
   if (path === "hl/auto/stop/payload")
     return { digest: b.digest, release: b.release === true };
   return b;

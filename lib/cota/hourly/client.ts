@@ -72,6 +72,16 @@ export interface OpenOrder {
   target_price?: number;
 }
 
+/** A trade an earlier, ended limit of this wallet left open. */
+export interface LeftoverOrder {
+  id: string;
+  at: number;
+  is_buy: boolean;
+  size: number;
+  price: number;
+  target_price: number | null;
+}
+
 export interface Status {
   stopped: boolean;
   key_present: boolean;
@@ -82,6 +92,8 @@ export interface Status {
   /** Dollars of position open under this limit now. */
   in_use_usd?: number;
   open_orders: OpenOrder[];
+  /** What this limit may take over; absent from a Mandate that cannot do that. */
+  leftover_orders?: LeftoverOrder[];
   mandate: {
     not_after: number;
     max_notional_usd?: number;
@@ -323,6 +335,40 @@ export function stopAgent(o: {
     const c = await post<{ attempt: string; typed_data: Typed }>(
       mandate("hl/close/payload"),
       { digest: o.digest, order: o.sellOrderId },
+    );
+    const out = await post<{ ok: boolean }>(mandate("hl/close/complete"), {
+      digest: o.digest,
+      attempt: c.attempt,
+      signature: await sign(account, c.typed_data),
+    });
+    return out.ok;
+  });
+}
+
+/**
+ * Let this limit sell a trade an ended one left open. One signature hands the
+ * trade over, to wait for its price; with `sell`, a second one under the same
+ * passkey prompt sells it now. Resolves false only when that sale did not fill.
+ */
+export function takeOver(o: {
+  digest: string;
+  orderId: string;
+  sell: boolean;
+}): Promise<boolean> {
+  return withPasskey(async (account) => {
+    const p = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/take/payload"),
+      { digest: o.digest, order: o.orderId },
+    );
+    await post(mandate("hl/take/complete"), {
+      digest: o.digest,
+      attempt: p.attempt,
+      signature: await sign(account, p.typed_data),
+    });
+    if (!o.sell) return true;
+    const c = await post<{ attempt: string; typed_data: Typed }>(
+      mandate("hl/close/payload"),
+      { digest: o.digest, order: o.orderId },
     );
     const out = await post<{ ok: boolean }>(mandate("hl/close/complete"), {
       digest: o.digest,

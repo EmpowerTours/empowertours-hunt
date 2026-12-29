@@ -26,7 +26,9 @@ import {
   sellNow,
   startAgent,
   stopAgent,
+  takeOver,
   type Access,
+  type LeftoverOrder,
   type Status,
 } from "@/lib/cota/hourly/client";
 import {
@@ -259,7 +261,10 @@ function Rule({
       (endsS !== null && endsS * 1000 <= now));
   const boardTrade = (status?.open_orders.length ?? 0) > 0;
   // BTC this limit did not open. Mandate buys nothing while any is held.
-  const heldUsd = boardTrade ? 0 : (status?.in_use_usd ?? 0);
+  const heldUsd =
+    boardTrade || (status?.leftover_orders?.length ?? 0) > 0
+      ? 0
+      : (status?.in_use_usd ?? 0);
   // The market has to be this far above the buy for the sale to go out.
   const needed = pct(((1 + bps / 10_000) / (1 - CLOSE_SLIPPAGE) - 1) * 10_000);
 
@@ -890,6 +895,7 @@ function Leftover({
   trade,
   btc,
   over,
+  canTake,
   wallet,
   onSold,
 }: {
@@ -899,6 +905,8 @@ function Leftover({
   btc: number | null;
   /** Its limit is over: Mandate refuses the sale, so no button offers one. */
   over: boolean;
+  /** Whether the next limit can be signed to sell it. */
+  canTake: boolean;
   wallet: string;
   onSold: () => void;
 }) {
@@ -917,14 +925,18 @@ function Leftover({
     <div className={`${css.card} ${css.cardHot}`} data-testid="agent-leftover">
       <div className={css.cardTitle}>{t.leftTitle}</div>
       <Row k={t.boughtAt} v={price(trade.price)} />
-      <Row
-        k={t.sellsItselfAt}
-        v={
-          trade.released || over
-            ? t.leftReleased
-            : price(sellsAt(trade.target_price ?? breakEvenPrice(trade.price)))
-        }
-      />
+      {!over && (
+        <Row
+          k={t.sellsItselfAt}
+          v={
+            trade.released
+              ? t.leftReleased
+              : price(
+                  sellsAt(trade.target_price ?? breakEvenPrice(trade.price)),
+                )
+          }
+        />
+      )}
       <Row
         k={t.ifSoldNow}
         v={net === null ? "…" : signed(net)}
@@ -937,7 +949,9 @@ function Leftover({
       )}
       {over ? (
         <>
-          <div className={css.note}>{t.leftEnded}</div>
+          <div className={css.note}>
+            {canTake ? t.leftAfterSigning : t.leftEnded}
+          </div>
           <a
             href={`https://app.hyperliquid.xyz/explorer/address/${wallet}`}
             target="_blank"
@@ -958,6 +972,87 @@ function Leftover({
           {busy ? t.signing : t.leftSell(net === null ? "" : signed(net))}
         </button>
       )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ a trade the last limit left open
+
+/**
+ * After a new limit is signed: the trade the ended one could no longer sell.
+ * The player signs for this one trade, to sell it now or to let it wait for
+ * the price it was already waiting for. Nothing happens to it before that.
+ */
+function TakeOver({
+  t,
+  digest,
+  order,
+  btc,
+  onDone,
+}: {
+  t: Words;
+  digest: string;
+  order: LeftoverOrder;
+  btc: number | null;
+  onDone: (sold: boolean) => void;
+}) {
+  const [busy, setBusy] = useState<"keep" | "sell" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // A short's result runs the other way: priced as a long only when it is one.
+  const net =
+    btc === null || !order.is_buy
+      ? null
+      : ifSoldNow({ price: order.price, size: order.size, open_fee_usd: 0 }, btc);
+  const sale =
+    order.target_price && order.is_buy ? price(sellsAt(order.target_price)) : null;
+  const go = (what: "keep" | "sell") => {
+    setBusy(what);
+    setError(null);
+    takeOver({ digest, orderId: order.id, sell: what === "sell" })
+      .then(onDone)
+      .catch((e: unknown) => setError(explain(e)))
+      .finally(() => setBusy(null));
+  };
+  return (
+    <div className={`${css.card} ${css.cardHot}`} data-testid="agent-take-over">
+      <div className={css.cardTitle}>{t.takeTitle}</div>
+      <Row k={t.boughtAt} v={price(order.price)} />
+      <Row k={t.takeWaits} v={sale ?? t.takeWaitsProfit} />
+      <Row
+        k={t.ifSoldNow}
+        v={net === null ? "…" : signed(net)}
+        cls={net === null ? "" : tone(net)}
+      />
+      <div className={css.note}>{t.takeNote}</div>
+      {error && (
+        <div className={css.error} role="alert">
+          {error}
+        </div>
+      )}
+      <button
+        type="button"
+        className={css.ghost}
+        disabled={busy !== null}
+        onClick={() => go("keep")}
+        data-testid="agent-take-keep"
+      >
+        {busy === "keep"
+          ? t.signing
+          : sale
+            ? t.takeKeep(sale)
+            : t.takeKeepProfit}
+      </button>
+      <button
+        type="button"
+        className={css.ghost}
+        disabled={busy !== null || btc === null}
+        onClick={() => go("sell")}
+        data-testid="agent-take-sell"
+      >
+        {busy === "sell"
+          ? t.signing
+          : t.leftSell(net === null ? "…" : signed(net))}
+      </button>
     </div>
   );
 }
@@ -1052,6 +1147,19 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
     );
 
   const phase = agent === null ? null : agentPhase(agent, status);
+  const takeOvers = (status?.leftover_orders ?? []).map((order) => (
+    <TakeOver
+      key={order.id}
+      t={t}
+      digest={digest ?? ""}
+      order={order}
+      btc={btc}
+      onDone={(sold) => {
+        setNotice(sold ? null : t.notFilled);
+        setBump((b) => b + 1);
+      }}
+    />
+  ));
   const canOpen =
     access !== "error" && access !== null && access.open && access.ready;
 
@@ -1094,6 +1202,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       );
     return (
       <Frame back={back}>
+        {takeOvers}
         <Now
           t={t}
           lang={lang}
@@ -1126,6 +1235,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
             trade={left}
             btc={btc}
             over={over}
+            canTake={status?.leftover_orders !== undefined}
             wallet={wallet}
             onSold={() => {
               setNotice(null);
@@ -1222,6 +1332,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
           trade={left}
           btc={btc}
           over={false}
+          canTake={false}
           wallet={wallet}
           onSold={() => {
             setNotice(null);
@@ -1229,6 +1340,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
           }}
         />
       )}
+      {takeOvers}
       <Rule
         t={t}
         lang={lang}

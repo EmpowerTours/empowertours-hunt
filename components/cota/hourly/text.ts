@@ -75,9 +75,11 @@ export const TEXT = {
     overOpenTitle: "This trade's limit is over",
     overOpen:
       "Cota can no longer sell it. It is still open in your own Hyperliquid account. A new limit lets you trade again, but it does not sell this trade.",
-    heldElsewhere: (usd: string) =>
-      `Your account already holds ${usd} of BTC from another trade. A new one adds to it or reduces it.`,
-    seeRisk: "See what is open",
+    overOpenTake:
+      "Nothing can sell it right now. Sign a new limit, and you can then sell it on the agent page or let it wait for its price.",
+    stillHolds: (usd: string) =>
+      `You still have ${usd} of BTC open from another trade.`,
+    seeAgent: "See it on the agent page",
     // board
     boardTitle: "Cota Hourly Board",
     boardSub: "Real trade · BTC on Hyperliquid",
@@ -220,9 +222,11 @@ export const TEXT = {
     overOpenTitle: "El límite de esta operación terminó",
     overOpen:
       "Cota ya no puede venderla. Sigue abierta en tu propia cuenta de Hyperliquid. Con un límite nuevo puedes volver a operar, pero no vende esta operación.",
-    heldElsewhere: (usd: string) =>
-      `Tu cuenta ya tiene ${usd} de BTC de otra operación. Una nueva la aumenta o la reduce.`,
-    seeRisk: "Ver lo que está abierto",
+    overOpenTake:
+      "Nada puede venderla en este momento. Firma un límite nuevo y podrás venderla en la página del agente o dejar que espere su precio.",
+    stillHolds: (usd: string) =>
+      `Todavía tienes ${usd} de BTC abiertos de otra operación.`,
+    seeAgent: "Verla en la página del agente",
     boardTitle: "Tablero por Hora de Cota",
     boardSub: "Operación real · BTC en Hyperliquid",
     limitActive: "Límite activo",

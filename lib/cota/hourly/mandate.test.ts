@@ -32,6 +32,9 @@ describe("classify", () => {
       "hl/close/complete",
       "hl/stop/payload",
       "hl/stop/complete",
+      // Taking over a leftover trade only ever lets it be sold.
+      "hl/take/payload",
+      "hl/take/complete",
     ])
       expect(classify("POST", p)).toEqual({ method: "POST", opens: false });
     expect(classify("GET", `hl/status/${D}`)).toEqual({
@@ -237,6 +240,15 @@ describe("shapeBody", () => {
         ME,
       ),
     ).not.toHaveProperty("target_price");
+  });
+  it("names only the limit and the trade when one is taken over", () => {
+    expect(
+      shapeBody(
+        "hl/take/payload",
+        { digest: D, order: "o1", size: 9, target_price: 1 },
+        ME,
+      ),
+    ).toEqual({ digest: D, order: "o1" });
   });
   it("refuses a body that is not an object", () => {
     for (const bad of [null, [], "x", 3])

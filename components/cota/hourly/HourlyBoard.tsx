@@ -199,6 +199,23 @@ function Row({
   );
 }
 
+/**
+ * BTC the account holds that this screen is not about: a trade the agent
+ * bought, or one an ended limit left behind. Never left for another page to say.
+ */
+function StillHolds({ t, status }: { t: Words; status: Status | null }) {
+  const held = status?.in_use_usd ?? 0;
+  if (!(held > 0)) return null;
+  return (
+    <div className={css.card} role="status" data-testid="still-holds">
+      <div className={css.small}>{t.stillHolds(usd(held))}</div>
+      <a className={css.link} href="/cota/agent">
+        {t.seeAgent}
+      </a>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- fund
 
 function Fund({
@@ -345,12 +362,14 @@ function Fund({
 function Sign({
   t,
   renew,
+  status,
   onSigned,
   onFund,
 }: {
   t: Words;
   /** Why a new limit is needed, when an earlier one is over. */
   renew: string | null;
+  status: Status | null;
   onSigned: (digest: string, lossUsd: number) => void;
   onFund: () => void;
 }) {
@@ -395,6 +414,7 @@ function Sign({
           {renew}
         </div>
       )}
+      <StillHolds t={t} status={status} />
       <p className={css.lead}>{t.signLead}</p>
       <div className={css.pills}>
         <span className={css.label}>{t.lossPick}</span>
@@ -504,9 +524,6 @@ function Board({
   if (btc === null || !frame) {
     return <Head title={t.boardTitle} sub={t.boardSub} tag={tag} />;
   }
-  // BTC this limit did not open: left behind by an earlier one, or bought elsewhere.
-  const heldUsd =
-    status && status.open_orders.length === 0 ? (status.in_use_usd ?? 0) : 0;
   const { edges } = frame;
   const inHand = CHIPS - placed(chips);
   const side = lean(edges, chips, btc);
@@ -592,14 +609,7 @@ function Board({
           </div>
         </div>
       )}
-      {heldUsd > 0 && (
-        <div className={css.card} role="status" data-testid="held-elsewhere">
-          <div className={css.small}>{t.heldElsewhere(usd(heldUsd))}</div>
-          <a className={css.link} href="/cota/risk">
-            {t.seeRisk}
-          </a>
-        </div>
-      )}
+      <StillHolds t={t} status={status} />
       <div className={css.priceRow}>
         <div>
           {t.btcNow} <b>{price(btc)}</b>
@@ -813,7 +823,9 @@ function OpenTrade({
       {over && (
         <div className={css.card} role="status" data-testid="open-trade-over">
           <div className={css.cardTitle}>{t.overOpenTitle}</div>
-          <div className={css.small}>{t.overOpen}</div>
+          <div className={css.small}>
+            {status?.leftover_orders ? t.overOpenTake : t.overOpen}
+          </div>
         </div>
       )}
       <div className={`${css.card} ${css.cardHot}`}>
@@ -963,6 +975,7 @@ function Result({
         sub={`${t.closedAt} ${price(exit)}`}
         tag={over ? t.limitOver : status ? t.limitActive : undefined}
       />
+      <StillHolds t={t} status={status} />
       <div className={`${css.card} ${win ? css.cardWin : ""}`}>
         <div className={css.small}>{t.yourTrade}</div>
         <div
@@ -1244,6 +1257,7 @@ export function HourlyBoard({ back, start, signedHref }: HourlyBoardProps) {
       <Frame back={back}>
         <Sign
           t={t}
+          status={status}
           renew={
             limit === "ended" && status
               ? t.renewEnded(momentLabel(status.mandate.not_after, lang))

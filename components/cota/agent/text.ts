@@ -74,10 +74,19 @@ export const TEXT = {
       `Your limit ends on ${when}. The agent stops then, and a trade that is still open can no longer be sold from here.`,
     leftEnded:
       "Its limit is over, so Cota can no longer sell it, and a new limit does not sell it either. Unless you closed it there, it is still open in your own Hyperliquid account.",
+    leftAfterSigning:
+      "Its limit is over, so nothing can sell it right now. Sign a new limit, and you can then sell it here or let it wait for its price.",
+    takeTitle: "A trade from your last limit is still open",
+    takeWaits: "Waits for",
+    takeWaitsProfit: "any profit",
+    takeNote:
+      "Your new limit cannot sell it until you sign for this trade. The agent buys nothing while it is open.",
+    takeKeep: (p: string) => `Let it wait and sell at ${p}`,
+    takeKeepProfit: "Let it wait and sell in profit",
     heldElsewhere: (usd: string) =>
       `Your account already holds ${usd} of BTC from another trade. The agent buys nothing until that is closed.`,
     tradeOpen:
-      "You have a trade open on the board. The agent starts buying once it has sold.",
+      "You have a trade open. The agent starts buying once it has sold.",
     // 9 now
     holding: "Holding",
     needsRise: (n: string) => `BTC needs to rise ${n} before it sells.`,
@@ -253,10 +262,19 @@ export const TEXT = {
       `Tu límite termina el ${when}. El agente se detiene entonces, y una operación que siga abierta ya no se podrá vender desde aquí.`,
     leftEnded:
       "Su límite terminó, así que Cota ya no puede venderla, y un límite nuevo tampoco la vende. Si no la cerraste ahí, sigue abierta en tu propia cuenta de Hyperliquid.",
+    leftAfterSigning:
+      "Su límite terminó, así que nada puede venderla en este momento. Firma un límite nuevo y podrás venderla aquí o dejar que espere su precio.",
+    takeTitle: "Una operación de tu último límite sigue abierta",
+    takeWaits: "Espera",
+    takeWaitsProfit: "cualquier ganancia",
+    takeNote:
+      "Tu límite nuevo no puede venderla hasta que firmes por esta operación. El agente no compra nada mientras siga abierta.",
+    takeKeep: (p: string) => `Dejar que espere y venda a ${p}`,
+    takeKeepProfit: "Dejar que espere y venda con ganancia",
     heldElsewhere: (usd: string) =>
       `Tu cuenta ya tiene ${usd} de BTC de otra operación. El agente no compra nada hasta que se cierre.`,
     tradeOpen:
-      "Tienes una operación abierta en el tablero. El agente empieza a comprar cuando se venda.",
+      "Tienes una operación abierta. El agente empieza a comprar cuando se venda.",
     holding: "Esperando",
     needsRise: (n: string) => `BTC tiene que subir ${n} para que venda.`,
     aboveSale: "En su precio de venta. Vende en la próxima revisión.",
