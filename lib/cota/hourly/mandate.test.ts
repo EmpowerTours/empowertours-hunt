@@ -69,7 +69,7 @@ describe("classify", () => {
 });
 
 describe("shapeBody", () => {
-  it("sets every term of a new limit but the daily loss, for the caller's own wallet", () => {
+  it("sets every term of a new limit but the daily loss and the length, for the caller's own wallet", () => {
     const out = shapeBody(
       "typed-data",
       {
@@ -78,7 +78,8 @@ describe("shapeBody", () => {
         max_notional_usd: 1e9,
         max_leverage: 40,
         max_builder_fee_bps: 0,
-        days: 365,
+        max_total_trades: 1e6,
+        days: 30,
         max_daily_loss_usd: 10,
       },
       ME,
@@ -89,11 +90,29 @@ describe("shapeBody", () => {
       max_notional_usd: 100,
       max_leverage: 3,
       max_trades_per_day: 6,
-      max_total_trades: 42,
+      max_total_trades: 180,
       max_builder_fee_bps: 2,
       max_daily_loss_usd: 10,
-      days: 7,
+      days: 30,
     });
+  });
+  it("passes on each length on offer, with six trades for each of its days", () => {
+    expect(LIMIT.daysChoices).toEqual([3, 7, 14, 30]);
+    for (const days of LIMIT.daysChoices)
+      expect(
+        shapeBody("typed-data", { max_daily_loss_usd: 5, days }, ME),
+      ).toMatchObject({ days, max_total_trades: 6 * days });
+  });
+  it("means 7 days when no length is named, as before there was a choice", () => {
+    expect(
+      shapeBody("typed-data", { max_daily_loss_usd: 5 }, ME),
+    ).toMatchObject({ days: 7, max_total_trades: 42 });
+  });
+  it("refuses a length that is not on the list", () => {
+    for (const days of [0, 1, 5, 7.5, 31, 60, 180, 365, -7, "7", null, NaN])
+      expect(() =>
+        shapeBody("typed-data", { max_daily_loss_usd: 5, days }, ME),
+      ).toThrow(BadRequest);
   });
   it("refuses a daily loss that is not on the list", () => {
     for (const loss of [0, -5, 7, 1000, "abc", undefined])
@@ -107,6 +126,9 @@ describe("shapeBody", () => {
     max_builder_fee_bps: 2,
     max_notional_usd: 100,
     max_leverage: 3,
+    max_total_trades: 42,
+    not_before: 1_798_500_000,
+    not_after: 1_798_500_000 + 7 * 86_400,
   };
   it("stores only a limit for this wallet on this product's terms", () => {
     expect(
@@ -119,6 +141,12 @@ describe("shapeBody", () => {
       { max_builder_fee_bps: 0 },
       { max_notional_usd: 101 },
       { max_leverage: 4 },
+      // The length is read off the signed times.
+      { not_after: 1_798_500_000 + 60 * 86_400 },
+      { not_after: 1_798_500_000 + 7 * 86_400 + 1 },
+      { not_after: undefined },
+      { max_total_trades: 43 },
+      { max_total_trades: undefined },
     ])
       expect(() =>
         shapeBody(
@@ -130,6 +158,18 @@ describe("shapeBody", () => {
     expect(() => shapeBody("sign", { signature: "0x" }, ME)).toThrow(
       BadRequest,
     );
+  });
+  it("stores a limit of each length on offer", () => {
+    for (const days of LIMIT.daysChoices) {
+      const m = {
+        ...mandate,
+        not_after: mandate.not_before + days * 86_400,
+        max_total_trades: 6 * days,
+      };
+      expect(shapeBody("sign", { mandate: m, signature: "0xsig" }, ME)).toEqual(
+        { mandate: m, signature: "0xsig" },
+      );
+    }
   });
   it("fixes every term of the automatic rule but the profit target", () => {
     expect(

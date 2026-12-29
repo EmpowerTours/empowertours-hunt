@@ -3,11 +3,14 @@ import {
   agentPhase,
   END_MARGIN_S,
   ENDING_SOON_S,
+  endsIfSigned,
+  lastsDays,
   limitEnd,
   limitOver,
   limitState,
   type LimitFacts,
 } from "./limit";
+import { LIMIT } from "./mandate";
 import type { AgentRule } from "./agent";
 
 const NOW = 1_798_500_000;
@@ -103,5 +106,32 @@ describe("limitEnd", () => {
     expect(limitEnd({ rule: rule() }, limit({}, 50))).toBe(NOW + 50);
     expect(limitEnd({ rule: rule() }, null)).toBe(NOW + 3 * 86_400);
     expect(limitEnd({ rule: null }, null)).toBeNull();
+  });
+});
+
+describe("picking how long a limit lasts", () => {
+  it("shows the end that Mandate would sign for", () => {
+    for (const days of LIMIT.daysChoices) {
+      const ends = endsIfSigned(NOW * 1000 + 999, days);
+      expect(ends).toBe(NOW + days * 86_400);
+      expect(lastsDays({ notBefore: NOW, notAfter: ends }, days)).toBe(true);
+    }
+  });
+  it("does not take one length for another", () => {
+    const week = { notBefore: NOW, notAfter: NOW + 7 * 86_400 };
+    expect(lastsDays(week, 30)).toBe(false);
+    expect(lastsDays({ ...week, notAfter: week.notAfter + 1 }, 7)).toBe(false);
+    expect(lastsDays({}, 7)).toBe(false);
+    // Times that arrive as text are read the same way.
+    expect(
+      lastsDays(
+        { notBefore: String(NOW), notAfter: String(NOW + 7 * 86_400) },
+        7,
+      ),
+    ).toBe(true);
+  });
+  it("never opens on its own last day, whichever length was picked", () => {
+    for (const days of LIMIT.daysChoices)
+      expect(limitState(limit({}, days * 86_400), NOW * 1000)).toBe("active");
   });
 });

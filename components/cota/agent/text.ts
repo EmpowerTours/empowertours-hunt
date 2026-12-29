@@ -64,7 +64,8 @@ export const TEXT = {
     closingSub: (when: string) =>
       `It ends on ${when}. The agent has stopped buying.`,
     againTitle: "To trade again",
-    again1: "Sign a new limit. You pick the daily loss that stops trading.",
+    again1:
+      "Sign a new limit. You pick how long it lasts and the daily loss that stops trading.",
     again2: "Come back here and start the agent again.",
     againNote:
       "Nothing renews by itself. Each step is one confirmation with your passkey.",
@@ -251,7 +252,8 @@ export const TEXT = {
     closingSub: (when: string) =>
       `Termina el ${when}. El agente ya dejó de comprar.`,
     againTitle: "Para volver a operar",
-    again1: "Firma un límite nuevo. Tú eliges la pérdida diaria que lo detiene.",
+    again1:
+      "Firma un límite nuevo. Tú eliges cuánto dura y la pérdida diaria que lo detiene.",
     again2: "Vuelve aquí y enciende el agente otra vez.",
     againNote:
       "Nada se renueva solo. Cada paso es una confirmación con tu passkey.",
