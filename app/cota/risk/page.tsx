@@ -12,6 +12,12 @@ import {
   load,
   type Status,
 } from "@/lib/cota/hourly/client";
+import {
+  limitOver,
+  limitState,
+  SIGN_HREF,
+  type LimitState,
+} from "@/lib/cota/hourly/limit";
 import type { Risk } from "@/lib/cota/hourly/risk";
 
 // ---------------------------------------------------------------------------
@@ -62,6 +68,8 @@ const T = {
     limitElsewhere:
       "Tu límite se guarda en el teléfono donde lo firmaste. Ábrelo ahí para ver cuánto llevas usado.",
     limitStopped: "Este límite ya no está activo.",
+    limitEnded: "Este límite ya terminó.",
+    signNew: "Firmar un límite nuevo →",
     account: "Cuenta en Hyperliquid",
     value: "Valor de la cuenta",
     free: "Libre para retirar",
@@ -98,6 +106,8 @@ const T = {
     limitElsewhere:
       "Your limit is kept on the phone you signed it with. Open this there to see how much of it is used.",
     limitStopped: "This limit is no longer active.",
+    limitEnded: "This limit has ended.",
+    signNew: "Sign a new limit →",
     account: "Hyperliquid account",
     value: "Account value",
     free: "Free to withdraw",
@@ -164,6 +174,8 @@ export default function RiskPage() {
   const wallet = auth.status === "signed-in" ? auth.walletAddress : null;
   const [risk, setRisk] = useState<Reading>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  // Judged when the status is read, so it cannot go stale between reads.
+  const [limit, setLimit] = useState<LimitState | null>(null);
   const [hasLimit, setHasLimit] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -180,7 +192,11 @@ export default function RiskPage() {
       if (live) setHasLimit(Boolean(digest));
       if (digest)
         getStatus(digest)
-          .then((s) => live && setStatus(s))
+          .then((s) => {
+            if (!live) return;
+            setStatus(s);
+            setLimit(limitState(s, Date.now()));
+          })
           .catch(() => {});
     };
     tick();
@@ -327,8 +343,18 @@ export default function RiskPage() {
               <p className="text-ink-faint text-sm">…</p>
             ) : (
               <>
-                {(status.stopped || !status.key_present) && (
-                  <p className="text-alert text-xs">{t.limitStopped}</p>
+                {limitOver(limit) && (
+                  <>
+                    <p className="text-alert text-xs">
+                      {limit === "ended" ? t.limitEnded : t.limitStopped}
+                    </p>
+                    <a
+                      href={SIGN_HREF}
+                      className="text-phosphor block text-sm hover:underline"
+                    >
+                      {t.signNew}
+                    </a>
+                  </>
                 )}
                 <Use
                   label={t.notional}

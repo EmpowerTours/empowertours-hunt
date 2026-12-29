@@ -18,6 +18,7 @@ import {
   getAccess,
   getAgent,
   getMine,
+  getNewerLimit,
   getMarket,
   getReplay,
   getStatus,
@@ -25,7 +26,9 @@ import {
   sellNow,
   startAgent,
   stopAgent,
+  takeOver,
   type Access,
+  type LeftoverOrder,
   type Status,
 } from "@/lib/cota/hourly/client";
 import {
@@ -38,13 +41,19 @@ import {
   type AgentStatus,
   type AgentTrade,
 } from "@/lib/cota/hourly/agent";
+import {
+  agentPhase,
+  END_MARGIN_S,
+  limitEnd,
+  limitState,
+  momentLabel,
+  SIGN_FOR_AGENT_HREF,
+} from "@/lib/cota/hourly/limit";
 import { RULE } from "@/lib/cota/hourly/mandate";
 import css from "./Agent.module.css";
 import { TEXT, type Lang, type Words } from "./text";
 import { VikyLinkCard } from "./VikyLinkCard";
 
-/** A rule ends this long before the limit does, so there is still a key to sell with. */
-const END_MARGIN_S = 600;
 const DEFAULT_BPS = 30;
 const LADDER_PX = 150;
 
@@ -251,6 +260,11 @@ function Rule({
       !status.key_present ||
       (endsS !== null && endsS * 1000 <= now));
   const boardTrade = (status?.open_orders.length ?? 0) > 0;
+  // BTC this limit did not open. Mandate buys nothing while any is held.
+  const heldUsd =
+    boardTrade || (status?.leftover_orders?.length ?? 0) > 0
+      ? 0
+      : (status?.in_use_usd ?? 0);
   // The market has to be this far above the buy for the sale to go out.
   const needed = pct(((1 + bps / 10_000) / (1 - CLOSE_SLIPPAGE) - 1) * 10_000);
 
@@ -338,8 +352,12 @@ function Rule({
         )}
       </div>
       <div className={css.note}>{t.sellsAbove(needed)}</div>
-      {gone && <div className={css.error}>{t.limitEnds}</div>}
       {!gone && boardTrade && <div className={css.banner}>{t.tradeOpen}</div>}
+      {!gone && heldUsd > 0 && (
+        <div className={css.banner} data-testid="agent-held-elsewhere">
+          {t.heldElsewhere(usd(heldUsd))}
+        </div>
+      )}
       {error && (
         <div className={css.error} role="alert">
           {error}
@@ -356,6 +374,71 @@ function Rule({
         {busy ? t.signing : t.signStart}
       </button>
       <div className={`${css.note} ${css.center}`}>{t.onePasskey}</div>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ the limit is over
+
+/**
+ * The limit ended, was stopped, or is in its last minutes. Says which, and is
+ * the way to a new one: signed on the board, then back here. Signing is always
+ * the player's own act, so this only ever links to it.
+ */
+function Ended({
+  t,
+  lang,
+  over,
+  inactive,
+  endsS,
+  canSign,
+}: {
+  t: Words;
+  lang: Lang;
+  /** False in the last minutes, while the old limit still holds the key. */
+  over: boolean;
+  inactive: boolean;
+  endsS: number | null;
+  canSign: boolean;
+}) {
+  const when = endsS === null ? "…" : momentLabel(endsS, lang);
+  return (
+    <>
+      <Head
+        t={t}
+        title={
+          inactive ? t.inactiveTitle : over ? t.endedTitle : t.closingTitle
+        }
+        sub={
+          inactive ? t.inactiveSub : over ? t.endedSub(when) : t.closingSub(when)
+        }
+        on={false}
+      />
+      <div
+        className={`${css.card} ${css.cardHot}`}
+        data-testid="agent-limit-over"
+      >
+        <div className={css.cardTitle}>{t.againTitle}</div>
+        <div>1. {t.again1}</div>
+        <div>2. {t.again2}</div>
+        <div className={css.note}>{t.againNote}</div>
+      </div>
+      <div className={css.grow} />
+      {!canSign ? (
+        <div className={css.banner}>{t.closed}</div>
+      ) : over ? (
+        <a
+          href={SIGN_FOR_AGENT_HREF}
+          className={css.cta}
+          data-testid="agent-sign-new"
+        >
+          {t.signNew}
+        </a>
+      ) : (
+        <button type="button" className={css.cta} disabled>
+          {t.signNewAfter(endsS === null ? "…" : clock(endsS * 1000))}
+        </button>
+      )}
     </>
   );
 }
@@ -458,6 +541,7 @@ function Now({
   lang,
   agent,
   btc,
+  endingS,
   now,
   onRecord,
   onOff,
@@ -466,6 +550,8 @@ function Now({
   lang: Lang;
   agent: AgentStatus;
   btc: number | null;
+  /** When the limit ends, once that is less than a day away. */
+  endingS: number | null;
   now: number;
   onRecord: () => void;
   onOff: () => void;
@@ -507,6 +593,11 @@ function Now({
         />
       )}
       {!agent.armed && <div className={css.banner}>{t.watchOnly}</div>}
+      {endingS !== null && (
+        <div className={css.banner} data-testid="agent-ends-soon">
+          {t.endsSoon(momentLabel(endingS, lang))}
+        </div>
+      )}
       {open && btc !== null && (
         <div className={`${css.card} ${css.cardHot}`}>
           <Ladder t={t} trade={open} btc={btc} />
@@ -570,6 +661,7 @@ function Record({
   agent,
   btc,
   now,
+  on,
   wallet,
   onBack,
 }: {
@@ -578,12 +670,12 @@ function Record({
   agent: AgentStatus;
   btc: number | null;
   now: number;
+  on: boolean;
   wallet: string;
   onBack: () => void;
 }) {
   const s = summarise(agent.trades);
   const openNet = s.open && btc !== null ? ifSoldNow(s.open, btc) : null;
-  const on = agent.state !== "off";
   const stamp = (at: number) => `${day(at, lang)} ${clock(at * 1000)}`;
   return (
     <>
@@ -802,12 +894,20 @@ function Leftover({
   digest,
   trade,
   btc,
+  over,
+  canTake,
+  wallet,
   onSold,
 }: {
   t: Words;
   digest: string;
   trade: AgentTrade;
   btc: number | null;
+  /** Its limit is over: Mandate refuses the sale, so no button offers one. */
+  over: boolean;
+  /** Whether the next limit can be signed to sell it. */
+  canTake: boolean;
+  wallet: string;
   onSold: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -825,14 +925,18 @@ function Leftover({
     <div className={`${css.card} ${css.cardHot}`} data-testid="agent-leftover">
       <div className={css.cardTitle}>{t.leftTitle}</div>
       <Row k={t.boughtAt} v={price(trade.price)} />
-      <Row
-        k={t.sellsItselfAt}
-        v={
-          trade.released
-            ? t.leftReleased
-            : price(sellsAt(trade.target_price ?? breakEvenPrice(trade.price)))
-        }
-      />
+      {!over && (
+        <Row
+          k={t.sellsItselfAt}
+          v={
+            trade.released
+              ? t.leftReleased
+              : price(
+                  sellsAt(trade.target_price ?? breakEvenPrice(trade.price)),
+                )
+          }
+        />
+      )}
       <Row
         k={t.ifSoldNow}
         v={net === null ? "…" : signed(net)}
@@ -843,14 +947,111 @@ function Leftover({
           {error}
         </div>
       )}
+      {over ? (
+        <>
+          <div className={css.note}>
+            {canTake ? t.leftAfterSigning : t.leftEnded}
+          </div>
+          <a
+            href={`https://app.hyperliquid.xyz/explorer/address/${wallet}`}
+            target="_blank"
+            rel="noreferrer"
+            className={css.link}
+          >
+            {t.seeOnHl}
+          </a>
+        </>
+      ) : (
+        <button
+          type="button"
+          className={css.ghost}
+          disabled={busy || net === null}
+          onClick={sell}
+          data-testid="agent-leftover-sell"
+        >
+          {busy ? t.signing : t.leftSell(net === null ? "" : signed(net))}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ a trade the last limit left open
+
+/**
+ * After a new limit is signed: the trade the ended one could no longer sell.
+ * The player signs for this one trade, to sell it now or to let it wait for
+ * the price it was already waiting for. Nothing happens to it before that.
+ */
+function TakeOver({
+  t,
+  digest,
+  order,
+  btc,
+  onDone,
+}: {
+  t: Words;
+  digest: string;
+  order: LeftoverOrder;
+  btc: number | null;
+  onDone: (sold: boolean) => void;
+}) {
+  const [busy, setBusy] = useState<"keep" | "sell" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // A short's result runs the other way: priced as a long only when it is one.
+  const net =
+    btc === null || !order.is_buy
+      ? null
+      : ifSoldNow({ price: order.price, size: order.size, open_fee_usd: 0 }, btc);
+  const sale =
+    order.target_price && order.is_buy ? price(sellsAt(order.target_price)) : null;
+  const go = (what: "keep" | "sell") => {
+    setBusy(what);
+    setError(null);
+    takeOver({ digest, orderId: order.id, sell: what === "sell" })
+      .then(onDone)
+      .catch((e: unknown) => setError(explain(e)))
+      .finally(() => setBusy(null));
+  };
+  return (
+    <div className={`${css.card} ${css.cardHot}`} data-testid="agent-take-over">
+      <div className={css.cardTitle}>{t.takeTitle}</div>
+      <Row k={t.boughtAt} v={price(order.price)} />
+      <Row k={t.takeWaits} v={sale ?? t.takeWaitsProfit} />
+      <Row
+        k={t.ifSoldNow}
+        v={net === null ? "…" : signed(net)}
+        cls={net === null ? "" : tone(net)}
+      />
+      <div className={css.note}>{t.takeNote}</div>
+      {error && (
+        <div className={css.error} role="alert">
+          {error}
+        </div>
+      )}
       <button
         type="button"
         className={css.ghost}
-        disabled={busy || net === null}
-        onClick={sell}
-        data-testid="agent-leftover-sell"
+        disabled={busy !== null}
+        onClick={() => go("keep")}
+        data-testid="agent-take-keep"
       >
-        {busy ? t.signing : t.leftSell(net === null ? "" : signed(net))}
+        {busy === "keep"
+          ? t.signing
+          : sale
+            ? t.takeKeep(sale)
+            : t.takeKeepProfit}
+      </button>
+      <button
+        type="button"
+        className={css.ghost}
+        disabled={busy !== null || btc === null}
+        onClick={() => go("sell")}
+        data-testid="agent-take-sell"
+      >
+        {busy === "sell"
+          ? t.signing
+          : t.leftSell(net === null ? "…" : signed(net))}
       </button>
     </div>
   );
@@ -909,6 +1110,20 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
     Boolean(digest),
     bump,
   );
+  // The limit this phone remembers is over: a newer one may have been signed on
+  // another phone. Asked once; with none, the page offers to sign a new one.
+  const limitIsOver =
+    agent !== null && agentPhase(agent, status) === "over" && wallet !== null;
+  useEffect(() => {
+    if (!limitIsOver || !digest) return;
+    let alive = true;
+    void getNewerLimit(digest).then((newer) => {
+      if (alive && newer) setStore({ wallet, digest: newer });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [limitIsOver, wallet, digest]);
   const readMarket = useCallback(() => getMarket(), []);
   const { value: market } = usePolled(readMarket, 5_000, Boolean(wallet));
   const btc = market?.btc ?? null;
@@ -931,12 +1146,26 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       </Frame>
     );
 
-  const running =
-    agent !== null && agent.rule !== null && agent.rule.stopped_at === null;
+  const phase = agent === null ? null : agentPhase(agent, status);
+  const takeOvers = (status?.leftover_orders ?? []).map((order) => (
+    <TakeOver
+      key={order.id}
+      t={t}
+      digest={digest ?? ""}
+      order={order}
+      btc={btc}
+      onDone={(sold) => {
+        setNotice(sold ? null : t.notFilled);
+        setBump((b) => b + 1);
+      }}
+    />
+  ));
+  const canOpen =
+    access !== "error" && access !== null && access.open && access.ready;
 
   // A running agent is always reachable, whatever else is closed: the way to
   // turn it off must never sit behind the gate that stops new trades.
-  if (digest && agent && running) {
+  if (digest && agent && phase === "running") {
     if (view === "record")
       return (
         <Frame back={back}>
@@ -946,6 +1175,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
             agent={agent}
             btc={btc}
             now={now}
+            on
             wallet={wallet}
             onBack={() => setView("main")}
           />
@@ -972,11 +1202,17 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
       );
     return (
       <Frame back={back}>
+        {takeOvers}
         <Now
           t={t}
           lang={lang}
           agent={agent}
           btc={btc}
+          endingS={
+            status && limitState(status, agent.now * 1000) === "ending"
+              ? status.mandate.not_after
+              : null
+          }
           now={now}
           onRecord={() => setView("record")}
           onOff={() => setView("off")}
@@ -986,9 +1222,51 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
     );
   }
 
-  const canOpen =
-    access !== "error" && access !== null && access.open && access.ready;
-  if (!canOpen)
+  const over = phase === "over";
+  const left = agent ? summarise(agent.trades).open : null;
+  // Nor does this one: what an ended limit left behind is said to everyone.
+  if (digest && agent && (over || phase === "closing") && view !== "record")
+    return (
+      <Frame back={back}>
+        {left && (
+          <Leftover
+            t={t}
+            digest={digest}
+            trade={left}
+            btc={btc}
+            over={over}
+            canTake={status?.leftover_orders !== undefined}
+            wallet={wallet}
+            onSold={() => {
+              setNotice(null);
+              setBump((b) => b + 1);
+            }}
+          />
+        )}
+        <Ended
+          t={t}
+          lang={lang}
+          over={over}
+          inactive={
+            over && limitState(status, agent.now * 1000) === "inactive"
+          }
+          endsS={limitEnd(agent, status)}
+          canSign={canOpen}
+        />
+        {agent.rule && (
+          <button
+            type="button"
+            className={css.link}
+            onClick={() => setView("record")}
+          >
+            {t.seeRecord}
+          </button>
+        )}
+        <VikyLinkCard wallet={wallet} t={t} lang={lang} />
+      </Frame>
+    );
+
+  if (!canOpen && !(view === "record" && agent?.rule))
     return (
       <Frame back={back}>
         <Head t={t} title={t.ruleTitle} sub={t.closed} />
@@ -1033,13 +1311,13 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
           agent={agent}
           btc={btc}
           now={now}
+          on={false}
           wallet={wallet}
           onBack={() => setView("main")}
         />
       </Frame>
     );
 
-  const left = summarise(agent.trades).open;
   return (
     <Frame back={back}>
       {notice && (
@@ -1053,12 +1331,16 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
           digest={digest}
           trade={left}
           btc={btc}
+          over={false}
+          canTake={false}
+          wallet={wallet}
           onSold={() => {
             setNotice(null);
             setBump((b) => b + 1);
           }}
         />
       )}
+      {takeOvers}
       <Rule
         t={t}
         lang={lang}

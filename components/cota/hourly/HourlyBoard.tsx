@@ -21,6 +21,7 @@ import {
   getBalance,
   getFundQuote,
   getMarket,
+  getNewerLimit,
   getStatus,
   load,
   placeTrade,
@@ -34,6 +35,12 @@ import {
   type Status,
 } from "@/lib/cota/hourly/client";
 import { COUNTRY_BLOCKED_TEXT } from "@/lib/cota/hourly/countries";
+import {
+  limitOver,
+  limitState,
+  momentLabel,
+  type LimitState,
+} from "@/lib/cota/hourly/limit";
 import {
   MIN_FUND_USDC,
   ORIGINS,
@@ -192,6 +199,23 @@ function Row({
   );
 }
 
+/**
+ * BTC the account holds that this screen is not about: a trade the agent
+ * bought, or one an ended limit left behind. Never left for another page to say.
+ */
+function StillHolds({ t, status }: { t: Words; status: Status | null }) {
+  const held = status?.in_use_usd ?? 0;
+  if (!(held > 0)) return null;
+  return (
+    <div className={css.card} role="status" data-testid="still-holds">
+      <div className={css.small}>{t.stillHolds(usd(held))}</div>
+      <a className={css.link} href="/cota/agent">
+        {t.seeAgent}
+      </a>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- fund
 
 function Fund({
@@ -337,10 +361,15 @@ function Fund({
 
 function Sign({
   t,
+  renew,
+  status,
   onSigned,
   onFund,
 }: {
   t: Words;
+  /** Why a new limit is needed, when an earlier one is over. */
+  renew: string | null;
+  status: Status | null;
   onSigned: (digest: string, lossUsd: number) => void;
   onFund: () => void;
 }) {
@@ -375,7 +404,17 @@ function Sign({
 
   return (
     <>
-      <Head title={t.signTitle} sub={t.signStep} tag={t.brand} />
+      <Head
+        title={renew ? t.renewTitle : t.signTitle}
+        sub={renew ? t.renewStep : t.signStep}
+        tag={t.brand}
+      />
+      {renew && (
+        <div className={css.card} role="status" data-testid="limit-over">
+          {renew}
+        </div>
+      )}
+      <StillHolds t={t} status={status} />
       <p className={css.lead}>{t.signLead}</p>
       <div className={css.pills}>
         <span className={css.label}>{t.lossPick}</span>
@@ -443,19 +482,23 @@ function Sign({
 
 function Board({
   t,
+  lang,
   digest,
   lossUsd,
   btc,
   status,
+  limit,
   now,
   onPlaced,
   onFund,
 }: {
   t: Words;
+  lang: Lang;
   digest: string;
   lossUsd: number;
   btc: number | null;
   status: Status | null;
+  limit: LimitState | null;
   now: number;
   onPlaced: (pick: Pick) => void;
   onFund: () => void;
@@ -476,8 +519,10 @@ function Board({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Said only once Mandate has: an unread limit is not an active one.
+  const tag = limit === null ? undefined : t.limitActive;
   if (btc === null || !frame) {
-    return <Head title={t.boardTitle} sub={t.boardSub} tag={t.limitActive} />;
+    return <Head title={t.boardTitle} sub={t.boardSub} tag={tag} />;
   }
   const { edges } = frame;
   const inHand = CHIPS - placed(chips);
@@ -556,7 +601,15 @@ function Board({
 
   return (
     <>
-      <Head title={t.boardTitle} sub={t.boardSub} tag={t.limitActive} />
+      <Head title={t.boardTitle} sub={t.boardSub} tag={tag} />
+      {status && limit === "ending" && (
+        <div className={css.card} role="status" data-testid="limit-ends-soon">
+          <div className={css.small}>
+            {t.endsSoon(momentLabel(status.mandate.not_after, lang))}
+          </div>
+        </div>
+      )}
+      <StillHolds t={t} status={status} />
       <div className={css.priceRow}>
         <div>
           {t.btcNow} <b>{price(btc)}</b>
@@ -695,8 +748,11 @@ function OpenTrade({
   pick,
   btc,
   status,
+  over,
   now,
   onChanged,
+  onSignNew,
+  canSign,
 }: {
   t: Words;
   lang: Lang;
@@ -705,8 +761,12 @@ function OpenTrade({
   pick: Pick;
   btc: number | null;
   status: Status | null;
+  /** Its limit is over: Mandate refuses the sale, so no button offers one. */
+  over: boolean;
   now: number;
   onChanged: () => void;
+  onSignNew: () => void;
+  canSign: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -758,8 +818,16 @@ function OpenTrade({
       <Head
         title={after ? t.roundClosed(closeLabel) : t.roundCloses(closeLabel)}
         sub={btc === null ? undefined : `${t.btcNow} ${price(btc)}`}
-        tag={t.limitActive}
+        tag={over ? t.limitOver : status ? t.limitActive : undefined}
       />
+      {over && (
+        <div className={css.card} role="status" data-testid="open-trade-over">
+          <div className={css.cardTitle}>{t.overOpenTitle}</div>
+          <div className={css.small}>
+            {status?.leftover_orders ? t.overOpenTake : t.overOpen}
+          </div>
+        </div>
+      )}
       <div className={`${css.card} ${css.cardHot}`}>
         <div className={css.cardTitle}>
           {after ? t.tradeStillOpen : t.tradeOpen}
@@ -771,13 +839,15 @@ function OpenTrade({
         </div>
         <div className={css.small}>
           {t.ifSoldNow}{" "}
-          {pick.hold
-            ? after
-              ? t.choseHold
-              : ""
-            : after
-              ? t.lateSell
-              : t.choseSell(closeLabel)}
+          {over
+            ? ""
+            : pick.hold
+              ? after
+                ? t.choseHold
+                : ""
+              : after
+                ? t.lateSell
+                : t.choseSell(closeLabel)}
         </div>
       </div>
       <div className={css.card}>
@@ -791,7 +861,7 @@ function OpenTrade({
             v={`${price(btc)} (${((btc / pick.entry - 1) * 100).toFixed(2).replace("-", "−")}%)`}
           />
         )}
-        {pick.hold && (
+        {pick.hold && !over && (
           <Row
             k={pick.side === "long" ? t.sellsAbove : t.sellsBelow}
             v={price(sellsAt)}
@@ -799,10 +869,10 @@ function OpenTrade({
           />
         )}
         <Row k={t.openFor} v={span(now - pick.placedAt)} />
-        {pick.hold && <Row k={t.canWait} v={untilLabel} />}
+        {pick.hold && !over && <Row k={t.canWait} v={untilLabel} />}
       </div>
       <div className={css.card}>
-        <Row k={t.nextPick} v={t.waits} />
+        {!over && <Row k={t.nextPick} v={t.waits} />}
         {status?.max_daily_loss_usd !== undefined && (
           <Row
             k={t.lostToday}
@@ -819,20 +889,35 @@ function OpenTrade({
         {t.seeOnHl}
       </a>
       <div className={css.grow} />
-      {pick.hold && <div className={css.small}>{t.holdNote(untilLabel)}</div>}
+      {pick.hold && !over && (
+        <div className={css.small}>{t.holdNote(untilLabel)}</div>
+      )}
       {error && (
         <div className={css.error} role="alert">
           {error}
         </div>
       )}
-      <button
-        type="button"
-        className={css.danger}
-        disabled={busy}
-        onClick={sell}
-      >
-        {busy ? t.selling : t.sellNow(net === null ? "…" : signed(net))}
-      </button>
+      {over ? (
+        canSign && (
+          <button
+            type="button"
+            className={css.cta}
+            onClick={onSignNew}
+            data-testid="open-trade-sign-new"
+          >
+            {t.renewTitle}
+          </button>
+        )
+      ) : (
+        <button
+          type="button"
+          className={css.danger}
+          disabled={busy}
+          onClick={sell}
+        >
+          {busy ? t.selling : t.sellNow(net === null ? "…" : signed(net))}
+        </button>
+      )}
     </>
   );
 }
@@ -846,6 +931,7 @@ function Result({
   pick,
   trade,
   status,
+  over,
   now,
   onNext,
   onStopped,
@@ -856,6 +942,8 @@ function Result({
   pick: Pick;
   trade: TradeResult;
   status: Status | null;
+  /** The limit is over: the next step is a new one, not the next round. */
+  over: boolean;
   now: number;
   onNext: () => void;
   onStopped: () => void;
@@ -885,8 +973,9 @@ function Result({
       <Head
         title={t.roundClosed(clock(pick.closesAt))}
         sub={`${t.closedAt} ${price(exit)}`}
-        tag={t.limitActive}
+        tag={over ? t.limitOver : status ? t.limitActive : undefined}
       />
+      <StillHolds t={t} status={status} />
       <div className={`${css.card} ${win ? css.cardWin : ""}`}>
         <div className={css.small}>{t.yourTrade}</div>
         <div
@@ -950,16 +1039,18 @@ function Result({
         disabled={busy}
         onClick={onNext}
       >
-        {t.playNext(clock(roundAt(now).closesAt))}
+        {over ? t.renewTitle : t.playNext(clock(roundAt(now).closesAt))}
       </button>
-      <button
-        type="button"
-        className={css.danger}
-        disabled={busy}
-        onClick={stop}
-      >
-        {busy ? t.stopping : t.stop}
-      </button>
+      {!over && (
+        <button
+          type="button"
+          className={css.danger}
+          disabled={busy}
+          onClick={stop}
+        >
+          {busy ? t.stopping : t.stop}
+        </button>
+      )}
     </>
   );
 }
@@ -969,11 +1060,17 @@ function Result({
 interface HourlyBoardProps {
   /** The way home, rendered by the page: the app's WebView has no back button. */
   back: React.ReactNode;
-  /** "fund" opens on the funding screen: /cota/deposit is that door. */
-  start?: "fund";
+  /**
+   * "fund" opens on the funding screen: /cota/deposit is that door. "sign" is
+   * /cota/enroll: with the limit over, a finished trade does not stand in front
+   * of the signing screen.
+   */
+  start?: "fund" | "sign";
+  /** Where to go once a limit is signed; the board itself when absent. */
+  signedHref?: string;
 }
 
-export function HourlyBoard({ back, start }: HourlyBoardProps) {
+export function HourlyBoard({ back, start, signedHref }: HourlyBoardProps) {
   const lang: Lang = useLocale() === "es" ? "es" : "en";
   const t = TEXT[lang];
   const auth = useAuthSlot();
@@ -1027,14 +1124,24 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
   const readMarket = useCallback(() => getMarket(since), [since]);
   const market = usePolled(readMarket, 5_000, Boolean(wallet), bump);
 
-  const limitGone = useMemo(
-    () =>
-      status !== null &&
-      (status.stopped ||
-        !status.key_present ||
-        status.mandate.not_after * 1000 <= now),
-    [status, now],
-  );
+  const limit = useMemo(() => limitState(status, now), [status, now]);
+  const limitGone = limitOver(limit);
+  // Set when the player asks to sign past a trade its ended limit left open.
+  const [renewing, setRenewing] = useState(false);
+
+  // A newer limit may have been signed on another phone. Use that one rather
+  // than ask for a signature that would replace it and end what runs under it.
+  const hasPick = Boolean(pick);
+  useEffect(() => {
+    if (!limitGone || hasPick || !digest) return;
+    let alive = true;
+    void getNewerLimit(digest).then((newer) => {
+      if (alive && newer) update({ digest: newer });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [limitGone, hasPick, digest, update]);
 
   if (auth.status === "loading" || (signedIn && access === null))
     return <Frame back={back}>{null}</Frame>;
@@ -1063,7 +1170,15 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
 
   // A trade already open is always reachable, whatever else is closed: the way
   // out must never sit behind the gate that stops new trades.
-  if (digest && pick) {
+  // The one thing past it is a new limit, once the trade's own is over.
+  const straightToSign = start === "sign" && limitGone && canOpen;
+  if (digest && pick && straightToSign && market === null)
+    return <Frame back={back}>{null}</Frame>;
+  const pastPick =
+    limitGone &&
+    canOpen &&
+    (renewing || (straightToSign && trade?.closed === true));
+  if (digest && pick && !pastPick) {
     if (trade?.closed) {
       return (
         <Frame back={back}>
@@ -1074,6 +1189,7 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
             pick={pick}
             trade={trade}
             status={status}
+            over={limitGone}
             now={now}
             onNext={() => update({ digest, lossUsd: saved.lossUsd })}
             onStopped={() => update({})}
@@ -1091,8 +1207,11 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
           pick={pick}
           btc={btc}
           status={status}
+          over={limitGone}
           now={now}
           onChanged={() => setBump((b) => b + 1)}
+          onSignNew={() => setRenewing(true)}
+          canSign={canOpen}
         />
       </Frame>
     );
@@ -1138,7 +1257,19 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
       <Frame back={back}>
         <Sign
           t={t}
-          onSigned={(d, lossUsd) => update({ digest: d, lossUsd })}
+          status={status}
+          renew={
+            limit === "ended" && status
+              ? t.renewEnded(momentLabel(status.mandate.not_after, lang))
+              : limit === "inactive"
+                ? t.renewInactive
+                : null
+          }
+          onSigned={(d, lossUsd) => {
+            update({ digest: d, lossUsd });
+            setRenewing(false);
+            if (signedHref) window.location.assign(signedHref);
+          }}
           onFund={() => setFunding(true)}
         />
       </Frame>
@@ -1149,10 +1280,12 @@ export function HourlyBoard({ back, start }: HourlyBoardProps) {
     <Frame back={back}>
       <Board
         t={t}
+        lang={lang}
         digest={digest}
         lossUsd={saved.lossUsd ?? status?.max_daily_loss_usd ?? LOSS_CHOICES[0]}
         btc={btc}
         status={status}
+        limit={limit}
         now={now}
         onPlaced={(p) => {
           update({ ...saved, pick: p });
