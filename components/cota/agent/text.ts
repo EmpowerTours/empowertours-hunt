@@ -129,6 +129,37 @@ export const TEXT = {
     leaveOn: "Leave it on",
     sellFailed:
       "The agent is off, but the exchange did not fill the sale. Sell it below.",
+    // Viky link
+    vikyTitle: "Link to Viky",
+    vikySub:
+      "Paste the code from Viky to link this wallet's Hyperliquid account to your Viky card. One signature, no transaction.",
+    vikyCodeLabel: "Viky link code",
+    vikyCheckBtn: "Check code",
+    vikyChecking: "Checking code…",
+    vikyConfirmTitle: "Check before you sign",
+    vikyCardRow: "Viky card",
+    vikyAccountRow: "Viky account",
+    vikyAskedFrom: "Asked from",
+    vikyWalletRow: "Signing wallet",
+    vikyMainWalletNote:
+      "Signs with your main Mera passkey wallet — not the Mandate trading key.",
+    vikyMessageLabel: "Exact message you will sign",
+    vikyMessageSummary:
+      "Links this wallet's Hyperliquid account to this Viky card. Moves no funds or positions.",
+    vikyPermanentWarn:
+      "Permanent link: this cannot be undone. Check the Viky card above before you sign. It moves no funds and no positions.",
+    vikySignBtn: "Sign with Face ID & link",
+    vikySigning: "Waiting for Face ID…",
+    vikyCancel: "Cancel",
+    vikyDoneTitle: "Linked to Viky",
+    vikyDoneBody:
+      "Your main wallet's Hyperliquid account is linked. Go back to Viky in your browser — it moves on by itself.",
+    vikyDoneReset: "Done",
+    vikyExpired:
+      "This code expired or was not found. Ask for a fresh code on Viky and try again.",
+    vikyWrongWallet: (expected: string, actual: string) =>
+      `Face ID opened ${actual} instead of your main wallet ${expected}. Pick your main Hunt passkey and try again.`,
+    vikyFailed: "Could not finish linking to Viky. Try again in a moment.",
   },
   es: {
     board: "Tablero",
@@ -254,6 +285,37 @@ export const TEXT = {
     leaveOn: "Dejarlo activo",
     sellFailed:
       "El agente está apagado, pero el exchange no completó la venta. Véndela abajo.",
+    // Vínculo con Viky
+    vikyTitle: "Vincular con Viky",
+    vikySub:
+      "Pega el código de Viky para vincular la cuenta de Hyperliquid de esta billetera a tu tarjeta de Viky. Una firma, sin transacción.",
+    vikyCodeLabel: "Código de Viky",
+    vikyCheckBtn: "Verificar código",
+    vikyChecking: "Verificando código…",
+    vikyConfirmTitle: "Revisa antes de firmar",
+    vikyCardRow: "Tarjeta de Viky",
+    vikyAccountRow: "Cuenta de Viky",
+    vikyAskedFrom: "Pedido desde",
+    vikyWalletRow: "Billetera que firma",
+    vikyMainWalletNote:
+      "Firma con tu billetera principal de passkey Mera — no con la llave de trading de Mandate.",
+    vikyMessageLabel: "Mensaje exacto que vas a firmar",
+    vikyMessageSummary:
+      "En español: vincula la cuenta de Hyperliquid de esta billetera a esta tarjeta de Viky. No mueve fondos ni posiciones.",
+    vikyPermanentWarn:
+      "Vínculo permanente: esto no se puede deshacer. Revisa la tarjeta de Viky arriba antes de firmar. No mueve fondos ni posiciones.",
+    vikySignBtn: "Firmar con Face ID y vincular",
+    vikySigning: "Esperando Face ID…",
+    vikyCancel: "Cancelar",
+    vikyDoneTitle: "Vinculado con Viky",
+    vikyDoneBody:
+      "La cuenta de Hyperliquid de tu billetera principal ya está vinculada. Vuelve a Viky en tu navegador — avanza solo.",
+    vikyDoneReset: "Listo",
+    vikyExpired:
+      "Este código expiró o no existe. Pide un código nuevo en Viky e intenta de nuevo.",
+    vikyWrongWallet: (expected: string, actual: string) =>
+      `Face ID abrió ${actual} en vez de tu billetera principal ${expected}. Elige tu passkey principal de Hunt e intenta de nuevo.`,
+    vikyFailed: "No se pudo completar el vínculo con Viky. Intenta en un momento.",
   },
 } as const;
 
