@@ -41,6 +41,7 @@ import {
 import { RULE } from "@/lib/cota/hourly/mandate";
 import css from "./Agent.module.css";
 import { TEXT, type Lang, type Words } from "./text";
+import { VikyLinkCard } from "./VikyLinkCard";
 
 /** A rule ends this long before the limit does, so there is still a key to sell with. */
 const END_MARGIN_S = 600;
@@ -980,6 +981,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
           onRecord={() => setView("record")}
           onOff={() => setView("off")}
         />
+        <VikyLinkCard wallet={wallet} t={t} lang={lang} />
       </Frame>
     );
   }
@@ -1004,6 +1006,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
         <a href="/cota/trade" className={css.cta}>
           {t.openBoard}
         </a>
+        <VikyLinkCard wallet={wallet} t={t} lang={lang} />
       </Frame>
     );
 
@@ -1077,6 +1080,7 @@ export function AgentBoard({ back }: { back: React.ReactNode }) {
           {t.seeRecord}
         </button>
       )}
+      <VikyLinkCard wallet={wallet} t={t} lang={lang} />
     </Frame>
   );
 }
