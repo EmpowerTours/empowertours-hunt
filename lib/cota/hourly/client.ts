@@ -11,7 +11,7 @@ import type { Side } from "./round";
 import type { FundQuote, Origin } from "./fund";
 import type { TradeResult } from "./venue";
 
-import { limitOver, limitState } from "./limit";
+import { lastsDays, limitOver, limitState } from "./limit";
 import type { Risk } from "./risk";
 import type { AgentStatus, Replay } from "./agent";
 
@@ -145,19 +145,20 @@ export type EnrolStep = "limit" | "key" | "fee";
 /**
  * Sign the limit, approve the trading key and approve the fee ceiling: three
  * signatures under one passkey prompt. `onStep` fires as each one lands.
- * Returns the limit's digest.
+ * Returns the limit's digest. Refuses to sign a limit that does not last the
+ * `days` the player picked.
  */
 export function enrol(
-  lossUsd: number,
+  { lossUsd, days }: { lossUsd: number; days: number },
   onStep: (done: EnrolStep) => void,
 ): Promise<string> {
   return withPasskey(async (account) => {
     const td = await post<{ mandate: unknown; typed_data: Typed }>(
       mandate("typed-data"),
-      {
-        max_daily_loss_usd: lossUsd,
-      },
+      { max_daily_loss_usd: lossUsd, days },
     );
+    if (!lastsDays(td.typed_data.message, days))
+      throw new ApiError("the limit came back with another length", 409);
     const { digest } = await post<{ digest: string }>(mandate("sign"), {
       mandate: td.mandate,
       signature: await sign(account, td.typed_data),

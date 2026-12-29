@@ -19,13 +19,22 @@ export function mandateUrl(
   return url && /^https?:\/\//.test(url) ? url : null;
 }
 
-/** The one limit this product signs. Dollars are dollars of BTC, not of stake. */
+/**
+ * The limit this product signs. Dollars are dollars of BTC, not of stake. The
+ * player chooses the daily loss and how many days it lasts; the rest is fixed.
+ *
+ * Mandate keeps the same list of lengths and refuses any other, so a new one
+ * goes there first. Nothing shorter than 3 days: an open trade waits for its
+ * price, and one still open at the end cannot be sold until the next limit is
+ * signed. Nothing longer than 30: the trading key lives as long as the limit.
+ */
 export const LIMIT = {
   market: "BTC",
   maxNotionalUsd: 100,
   maxLeverage: 3,
   maxTradesPerDay: 6,
-  days: 7,
+  daysDefault: 7,
+  daysChoices: [3, 7, 14, 30],
   maxBuilderFeeBps: 2,
   lossChoicesUsd: [5, 10, 25],
 } as const;
@@ -103,6 +112,18 @@ export function classify(method: string, path: string): Call | null {
 
 export class BadRequest extends Error {}
 
+const DAY_S = 86_400;
+
+/** A length in days this product offers, or BadRequest. */
+function offeredDays(days: unknown): number {
+  if (
+    typeof days !== "number" ||
+    !(LIMIT.daysChoices as readonly number[]).includes(days)
+  )
+    throw new BadRequest("days is not one of the choices");
+  return days;
+}
+
 const sameAddress = (a: unknown, b: string) =>
   typeof a === "string" && a.toLowerCase() === b.toLowerCase();
 
@@ -123,17 +144,19 @@ export function shapeBody(
     const loss = Number(b.max_daily_loss_usd);
     if (!(LIMIT.lossChoicesUsd as readonly number[]).includes(loss))
       throw new BadRequest("max_daily_loss_usd is not one of the choices");
-    // Everything but the daily loss is ours to set, and the account is the caller's own.
+    // A page from before there was a choice names no length: it still means 7 days.
+    const days = offeredDays(b.days === undefined ? LIMIT.daysDefault : b.days);
+    // Everything else is ours to set, and the account is the caller's own.
     return {
       account: wallet,
       market: LIMIT.market,
       max_notional_usd: LIMIT.maxNotionalUsd,
       max_leverage: LIMIT.maxLeverage,
       max_trades_per_day: LIMIT.maxTradesPerDay,
-      max_total_trades: LIMIT.maxTradesPerDay * LIMIT.days,
+      max_total_trades: LIMIT.maxTradesPerDay * days,
       max_builder_fee_bps: LIMIT.maxBuilderFeeBps,
       max_daily_loss_usd: loss,
-      days: LIMIT.days,
+      days,
     };
   }
   if (path === "sign") {
@@ -151,6 +174,12 @@ export function shapeBody(
       Number(m.max_notional_usd) > LIMIT.maxNotionalUsd ||
       Number(m.max_leverage) > LIMIT.maxLeverage
     )
+      throw new BadRequest("those are not this product's terms");
+    // Read off the signed times, not off what was asked for.
+    const days = offeredDays(
+      (Number(m.not_after) - Number(m.not_before)) / DAY_S,
+    );
+    if (!(Number(m.max_total_trades) <= LIMIT.maxTradesPerDay * days))
       throw new BadRequest("those are not this product's terms");
     return { mandate: m, signature: b.signature };
   }

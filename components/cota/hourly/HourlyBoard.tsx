@@ -36,11 +36,13 @@ import {
 } from "@/lib/cota/hourly/client";
 import { COUNTRY_BLOCKED_TEXT } from "@/lib/cota/hourly/countries";
 import {
+  endsIfSigned,
   limitOver,
   limitState,
   momentLabel,
   type LimitState,
 } from "@/lib/cota/hourly/limit";
+import { LIMIT } from "@/lib/cota/hourly/mandate";
 import {
   MIN_FUND_USDC,
   ORIGINS,
@@ -361,12 +363,16 @@ function Fund({
 
 function Sign({
   t,
+  lang,
+  now,
   renew,
   status,
   onSigned,
   onFund,
 }: {
   t: Words;
+  lang: Lang;
+  now: number;
   /** Why a new limit is needed, when an earlier one is over. */
   renew: string | null;
   status: Status | null;
@@ -374,6 +380,7 @@ function Sign({
   onFund: () => void;
 }) {
   const [loss, setLoss] = useState<number>(LOSS_CHOICES[0]);
+  const [days, setDays] = useState<number>(LIMIT.daysDefault);
   const [done, setDone] = useState<EnrolStep[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -383,7 +390,9 @@ function Sign({
     setError(null);
     setDone([]);
     try {
-      const digest = await enrol(loss, (s) => setDone((d) => [...d, s]));
+      const digest = await enrol({ lossUsd: loss, days }, (s) =>
+        setDone((d) => [...d, s]),
+      );
       onSigned(digest, loss);
     } catch (err) {
       setError(explain(err));
@@ -393,7 +402,7 @@ function Sign({
   };
 
   const steps: { id: EnrolStep | "record"; title: string; body: string }[] = [
-    { id: "limit", title: t.s1, body: t.s1Body(loss) },
+    { id: "limit", title: t.s1, body: t.s1Body(loss, days) },
     { id: "key", title: t.s2, body: t.s2Body },
     { id: "fee", title: t.s3, body: t.s3Body },
     { id: "record", title: t.s4, body: t.s4Body },
@@ -430,6 +439,24 @@ function Sign({
             ${l}
           </button>
         ))}
+      </div>
+      <div className={css.pills}>
+        <span className={css.label}>{t.daysPick}</span>
+        {LIMIT.daysChoices.map((d) => (
+          <button
+            key={d}
+            type="button"
+            className={`${css.pill} ${d === days ? css.pillOn : ""}`}
+            aria-pressed={d === days}
+            disabled={busy}
+            onClick={() => setDays(d)}
+          >
+            {t.days(d)}
+          </button>
+        ))}
+      </div>
+      <div className={css.small} data-testid="limit-would-end">
+        {t.wouldEnd(momentLabel(endsIfSigned(now, days), lang))}
       </div>
       {steps.map((s, i) => {
         const isDone = s.id !== "record" && done.includes(s.id as EnrolStep);
@@ -1257,6 +1284,8 @@ export function HourlyBoard({ back, start, signedHref }: HourlyBoardProps) {
       <Frame back={back}>
         <Sign
           t={t}
+          lang={lang}
+          now={now}
           status={status}
           renew={
             limit === "ended" && status

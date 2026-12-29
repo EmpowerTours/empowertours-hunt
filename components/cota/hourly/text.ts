@@ -43,9 +43,13 @@ export const TEXT = {
     signLead:
       "One passkey prompt, here on this phone, signs all three. No wallet app and no gas.",
     lossPick: "Stop for the day after losing",
+    daysPick: "How long it lasts",
+    days: (n: number) => `${n} days`,
+    wouldEnd: (when: string) =>
+      `Signed now, it ends on ${when}. A trade still open then can only be sold once you sign a new limit.`,
     s1: "Your limit",
-    s1Body: (loss: number) =>
-      `Up to $100 of BTC a trade (a $50 stake at 2x), stop after $${loss} lost in a day, 6 trades a day, 7 days.`,
+    s1Body: (loss: number, days: number) =>
+      `Up to $100 of BTC a trade (a $50 stake at 2x), stop after $${loss} lost in a day, 6 trades a day, ${days} days.`,
     s2: "A trading key",
     s2Body:
       "Lets Cota place and close BTC trades for you. It cannot withdraw or move money.",
@@ -190,9 +194,13 @@ export const TEXT = {
     signLead:
       "Una confirmación con tu passkey, aquí en este teléfono, firma las tres. Sin app de wallet y sin gas.",
     lossPick: "Parar por el día después de perder",
+    daysPick: "Cuánto dura",
+    days: (n: number) => `${n} días`,
+    wouldEnd: (when: string) =>
+      `Si lo firmas ahora, termina el ${when}. Una operación que siga abierta entonces solo se podrá vender cuando firmes un límite nuevo.`,
     s1: "Tu límite",
-    s1Body: (loss: number) =>
-      `Hasta $100 de BTC por operación ($50 de apuesta a 2x), parar tras perder $${loss} en un día, 6 operaciones al día, 7 días.`,
+    s1Body: (loss: number, days: number) =>
+      `Hasta $100 de BTC por operación ($50 de apuesta a 2x), parar tras perder $${loss} en un día, 6 operaciones al día, ${days} días.`,
     s2: "Una llave de trading",
     s2Body:
       "Deja que Cota abra y cierre operaciones de BTC por ti. No puede retirar ni mover dinero.",

@@ -1,8 +1,9 @@
 // Where a signed limit is in its life, for every screen that has to say so.
 //
-// A limit is signed for a few days and then ends. Nothing renews it: the player
-// signs each new one. These functions only read what Mandate reports; Mandate
-// itself refuses any order outside the signed window, whatever a screen shows.
+// A limit is signed for the days its player picks and then ends. Nothing renews
+// it: the player signs each new one. These functions only read what Mandate
+// reports; Mandate itself refuses any order outside the signed window, whatever
+// a screen shows.
 
 import type { AgentStatus } from "./agent";
 
@@ -92,6 +93,17 @@ export function momentLabel(atS: number, lang: "en" | "es"): string {
   });
   return `${day}, ${time}`;
 }
+
+/** When a limit signed at `nowMs` for `days` days ends, in seconds. */
+export const endsIfSigned = (nowMs: number, days: number): number =>
+  Math.floor(nowMs / 1000) + days * 86_400;
+
+/** Whether the limit about to be signed runs for exactly `days` days. */
+export const lastsDays = (
+  message: Record<string, unknown>,
+  days: number,
+): boolean =>
+  Number(message.notAfter) - Number(message.notBefore) === days * 86_400;
 
 /** The signing screen, and back to the agent afterwards when it was asked from there. */
 export const SIGN_HREF = "/cota/enroll";
