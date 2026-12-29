@@ -7,7 +7,6 @@ import { useAuthSlot } from "@/app/providers";
 import { LanguageSwitch } from "@/components/hunt/LanguageSwitch";
 import { Disclosure, Panel } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/auth/SignInPrompt";
-import { LeashHistory } from "@/components/cota/LeashHistory";
 
 // ---------------------------------------------------------------------------
 // The Cota hub.
@@ -18,7 +17,7 @@ import { LeashHistory } from "@/components/cota/LeashHistory";
 // only the daily loss chosen. So the form is gone and the hub is what it was
 // already becoming: one door to the board, and the list of everything else.
 //
-// The leashes signed on Perpl stay readable below as a record.
+// Still-active earlier trading permissions can be revoked from /diag.
 // ---------------------------------------------------------------------------
 
 /**
@@ -297,20 +296,6 @@ export default function CotaPage() {
             {lang === "es" ? "Dejar que opere por mí" : "Let it trade for me"}
           </a>
         </Panel>
-      )}
-
-      {/* Past Perpl leashes, folded. A record, not a next action. */}
-      {auth.status === "signed-in" && (
-        <Disclosure
-          title={lang === "es" ? "Tus correas en Perpl" : "Your Perpl leashes"}
-          sub={
-            lang === "es"
-              ? "Lo que firmaste antes de que Perpl cerrara"
-              : "What you signed before Perpl closed"
-          }
-        >
-          <LeashHistory lang={lang === "es" ? "es" : "en"} />
-        </Disclosure>
       )}
 
       {/* Always here, not only after a failure.
