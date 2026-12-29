@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useLocale } from "next-intl";
 import { Note, Panel } from "@/components/ui/primitives";
 import { useAuthSlot } from "@/app/providers";
 import { RP_ID, storedCredential } from "@/lib/auth/passkey";
 import { HUNT_PRF_SALT_LABEL } from "@/lib/auth/derive";
 import { PasskeyProbe } from "@/components/diag/PasskeyProbe";
+import { LeashHistory } from "@/components/cota/LeashHistory";
 
 // ---------------------------------------------------------------------------
 // One screen that answers "why can't this device sign in".
@@ -37,6 +39,7 @@ interface Check {
 export default function DiagnosticsPage() {
   const [checks, setChecks] = useState<Check[] | null>(null);
   const auth = useAuthSlot();
+  const lang = useLocale() === "es" ? "es" : "en";
 
   useEffect(() => {
     void (async () => {
@@ -256,6 +259,10 @@ export default function DiagnosticsPage() {
               {auth.walletAddress ?? "not signed in on this screen"}
             </p>
           </Panel>
+
+          {auth.status === "signed-in" && (
+            <LeashHistory lang={lang} />
+          )}
 
           <PasskeyProbe />
         </>
